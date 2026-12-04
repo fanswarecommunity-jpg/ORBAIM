@@ -1,0 +1,108 @@
+name: Build & Publish ORBAIM Windows Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version tag to build and publish (e.g. v1.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Windows x64 Build, Test & Installer Release
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Resolve release version
+        id: version
+        shell: pwsh
+        run: |
+          $rawTag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $rawTag = $rawTag.Trim()
+          if ($rawTag -notmatch '^v?(\d+\.\d+\.\d+)$') {
+            throw "Invalid release tag '$rawTag'. Expected semantic version format vX.Y.Z."
+          }
+          $semver = $Matches[1]
+          $tag = "v$semver"
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "semver=$semver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Resolved release tag=$tag semver=$semver"
+
+      - name: Ensure Inno Setup 6 is installed
+        id: inno
+        shell: pwsh
+        run: |
+          $candidates = @(
+            (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
+            (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe')
+          )
+          $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            Write-Host 'Installing Inno Setup 6 via Chocolatey...'
+            choco install innosetup -y --no-progress | Out-Host
+            $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) {
+            throw 'ISCC.exe could not be located after setup.'
+          }
+          "iscc=$iscc" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Found ISCC at $iscc"
+
+      - name: Build, test, package installer, and compute SHA-256
+        shell: pwsh
+        run: |
+          .\Build-Installer.ps1 -Version "${{ steps.version.outputs.semver }}" -InnoCompilerPath "${{ steps.inno.outputs.iscc }}"
+
+      - name: Verify release deliverables & checksum
+        shell: pwsh
+        run: |
+          $semver = "${{ steps.version.outputs.semver }}"
+          $installer = "Releases\ORBAIM-Setup-v$semver.exe"
+          $sums = "Releases\SHA256SUMS.txt"
+
+          if (-not (Test-Path $installer)) { throw "Missing installer artifact: $installer" }
+          if (-not (Test-Path $sums)) { throw "Missing checksum manifest: $sums" }
+
+          $installerSize = (Get-Item $installer).Length
+          if ($installerSize -lt 10MB) {
+            throw "Installer size ($installerSize bytes) is unexpectedly small for self-contained .NET 10 output."
+          }
+
+          $expectedLine = (Get-Content $sums -Raw).Trim()
+          $actualHash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($expectedLine -notmatch "^$actualHash\s+ORBAIM-Setup-v$semver\.exe$") {
+            throw "SHA256SUMS.txt verification mismatch: '$expectedLine' vs '$actualHash'"
+          }
+          Write-Host "Verified $installer ($installerSize bytes) SHA-256: $actualHash"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: ORBAIM ${{ steps.version.outputs.tag }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            Releases/ORBAIM-Setup-v${{ steps.version.outputs.semver }}.exe
+            Releases/SHA256SUMS.txt

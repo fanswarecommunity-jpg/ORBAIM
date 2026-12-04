@@ -6,3 +6,10 @@ coverage/
 *.log
 .env*
 !.env.example
+Releases/
+ORBAIM/Build/
+ORBAIM/bin/
+ORBAIM/obj/
+ORBAIM/Tests/bin/
+ORBAIM/Tests/obj/
+

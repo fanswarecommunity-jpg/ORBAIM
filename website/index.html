@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ORBAIM — Precision Windows Aim Trainer &amp; Crosshair Overlay</title>
+  <meta name="description" content="Download ORBAIM for Windows 10/11 (x64). Native OpenGL 3D aim trainer with 10 scenarios, Right-Click ADS, Crosshair Studio, external game overlay, and Configuration Lab." />
+  <meta property="og:title" content="ORBAIM — Train smarter. Aim better." />
+  <meta property="og:description" content="Official Windows installer and PowerShell deployment for the ORBAIM native desktop aim training application." />
+  <meta property="og:type" content="website" />
+  <link rel="icon" type="image/svg+xml" href="./assets/orbaim-logo.svg" />
+  <link rel="alternate icon" href="./assets/orbaim.ico" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="#top" class="brand-lockup" aria-label="ORBAIM Home">
+        <img src="./assets/orbaim-logo.svg" alt="ORBAIM Logo" class="brand-icon" width="28" height="28" />
+        <span class="brand-name">ORBAIM</span>
+      </a>
+
+      <nav class="main-nav" aria-label="Primary Navigation">
+        <a href="#features">Features</a>
+        <a href="#download">Download</a>
+        <a href="#powershell">PowerShell</a>
+        <a href="#requirements">Requirements</a>
+      </nav>
+
+      <div class="header-actions">
+        <a href="#download" class="btn btn-primary btn-sm" id="header-download-btn">Download</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero Section -->
+    <section class="hero-section">
+      <div class="hero-grid-bg" aria-hidden="true"></div>
+      <div class="container hero-layout">
+        <div class="hero-copy">
+          <div class="hero-kicker">WINDOWS DESKTOP APPLICATION · .NET 10 + OPENGL 3.3</div>
+          <h1 class="hero-title">
+            ORBAIM<br />
+            <span class="hero-subtitle-line">Train smarter. Aim better.</span>
+          </h1>
+          <p class="hero-lead">
+            A professional aim training application for Windows. Native C#/.NET 10 performance with Raw Input mouse capture, 10 training scenarios, Right-Click ADS aiming, an external Crosshair Overlay, and offline SQLite analytics.
+          </p>
+
+          <div class="hero-cta-group">
+            <a href="#download" class="btn btn-primary btn-lg" id="hero-download-btn">
+              <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path d="M10 3v9.5m0 0l-3.5-3.5M10 12.5l3.5-3.5M4 15.5h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span>DOWNLOAD FOR WINDOWS</span>
+            </a>
+            <a href="#powershell" class="btn btn-secondary btn-lg" id="hero-ps-btn">
+              <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path d="M4 6l4.5 4L4 14M10.5 14H16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span>INSTALL WITH POWERSHELL</span>
+            </a>
+          </div>
+
+          <dl class="hero-meta-strip">
+            <div class="meta-item">
+              <dt>Release</dt>
+              <dd class="mono" id="hero-version">v1.0.0</dd>
+            </div>
+            <div class="meta-item">
+              <dt>Platform</dt>
+              <dd>Windows 10 / 11 x64</dd>
+            </div>
+            <div class="meta-item">
+              <dt>Installer</dt>
+              <dd class="mono" id="hero-size">Checking release...</dd>
+            </div>
+            <div class="meta-item">
+              <dt>Integrity</dt>
+              <dd id="hero-integrity">SHA-256 Verified</dd>
+            </div>
+          </dl>
+        </div>
+
+        <!-- Product Viewport Showcase reflecting actual ORBAIM Desktop UI -->
+        <div class="hero-showcase" aria-label="ORBAIM Desktop Application Preview">
+          <div class="desktop-frame">
+            <div class="desktop-titlebar">
+              <div class="titlebar-left">
+                <img src="./assets/orbaim-logo.svg" alt="" width="16" height="16" />
+                <span>ORBAIM</span>
+                <span class="titlebar-sep">/</span>
+                <span class="titlebar-section">3D Arena &amp; Crosshair Overlay</span>
+              </div>
+              <div class="titlebar-controls" aria-hidden="true">
+                <span class="win-btn"></span>
+                <span class="win-btn"></span>
+                <span class="win-btn win-btn-close"></span>
+              </div>
+            </div>
+
+            <div class="desktop-body">
+              <aside class="app-sidebar" aria-hidden="true">
+                <div class="sidebar-item active">Home</div>
+                <div class="sidebar-item">Play Arena</div>
+                <div class="sidebar-item">Training</div>
+                <div class="sidebar-item">Crosshair Overlay</div>
+                <div class="sidebar-item">Config Lab</div>
+                <div class="sidebar-item">Statistics</div>
+                <div class="sidebar-item">Leaderboards</div>
+                <div class="sidebar-item">Settings</div>
+              </aside>
+
+              <div class="app-canvas">
+                <div class="arena-preview">
+                  <svg class="arena-svg" viewBox="0 0 420 250" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="ORBAIM 3D OpenGL Arena diagram showing target spheres and crosshair reticle">
+                    <defs>
+                      <radialGradient id="arenaOrb1" cx="35%" cy="30%" r="65%">
+                        <stop offset="0%" stop-color="#C7D2FE"/>
+                        <stop offset="45%" stop-color="#5B4AF7"/>
+                        <stop offset="100%" stop-color="#1E1B4B"/>
+                      </radialGradient>
+                      <radialGradient id="arenaOrb2" cx="35%" cy="30%" r="65%">
+                        <stop offset="0%" stop-color="#BAE6FD"/>
+                        <stop offset="50%" stop-color="#38BDF8"/>
+                        <stop offset="100%" stop-color="#0C4A6E"/>
+                      </radialGradient>
+                    </defs>
+                    <!-- Perspective Floor Grid -->
+                    <line x1="24" y1="168" x2="396" y2="168" stroke="#1D2638" stroke-width="1"/>
+                    <line x1="210" y1="168" x2="40" y2="245" stroke="#1D2638" stroke-width="1"/>
+                    <line x1="210" y1="168" x2="120" y2="245" stroke="#1D2638" stroke-width="1"/>
+                    <line x1="210" y1="168" x2="210" y2="245" stroke="#1D2638" stroke-width="1"/>
+                    <line x1="210" y1="168" x2="300" y2="245" stroke="#1D2638" stroke-width="1"/>
+                    <line x1="210" y1="168" x2="380" y2="245" stroke="#1D2638" stroke-width="1"/>
+                    <line x1="12" y1="194" x2="408" y2="194" stroke="#162032" stroke-width="1"/>
+                    <line x1="4" y1="222" x2="416" y2="222" stroke="#162032" stroke-width="1"/>
+
+                    <!-- Horizon Target Spheres -->
+                    <circle cx="116" cy="94" r="26" fill="#5B4AF7" fill-opacity="0.16"/>
+                    <circle cx="116" cy="94" r="18" fill="url(#arenaOrb1)"/>
+
+                    <circle cx="292" cy="76" r="22" fill="#38BDF8" fill-opacity="0.15"/>
+                    <circle cx="292" cy="76" r="14" fill="url(#arenaOrb2)"/>
+
+                    <circle cx="222" cy="128" r="28" fill="#5B4AF7" fill-opacity="0.18"/>
+                    <circle cx="222" cy="128" r="20" fill="url(#arenaOrb1)"/>
+
+                    <!-- Precision Crosshair Reticle -->
+                    <line x1="198" y1="128" x2="214" y2="128" stroke="#F8FAFC" stroke-width="2" stroke-linecap="round"/>
+                    <line x1="230" y1="128" x2="246" y2="128" stroke="#F8FAFC" stroke-width="2" stroke-linecap="round"/>
+                    <line x1="222" y1="104" x2="222" y2="120" stroke="#F8FAFC" stroke-width="2" stroke-linecap="round"/>
+                    <line x1="222" y1="136" x2="222" y2="152" stroke="#F8FAFC" stroke-width="2" stroke-linecap="round"/>
+                    <circle cx="222" cy="128" r="2" fill="#38BDF8"/>
+                  </svg>
+                </div>
+
+                <div class="arena-telemetry-bar">
+                  <div class="telemetry-cell">
+                    <span class="t-label">Input</span>
+                    <span class="t-val mono">Raw WM_INPUT</span>
+                  </div>
+                  <div class="telemetry-cell">
+                    <span class="t-label">Scenarios</span>
+                    <span class="t-val mono">10 Built-In</span>
+                  </div>
+                  <div class="telemetry-cell">
+                    <span class="t-label">Overlay</span>
+                    <span class="t-val mono">Auto-Detect</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Implemented Capabilities Section -->
+    <section class="section" id="features">
+      <div class="container">
+        <div class="section-head">
+          <h2>Built for Native Windows Performance</h2>
+          <p>Every module runs directly on Windows 10 and 11 x64 using OpenGL 3.3, Raw Input, and local SQLite persistence.</p>
+        </div>
+
+        <div class="feature-grid">
+          <article class="feature-card">
+            <div class="card-accent accent-purple"></div>
+            <h3>3D Aim Training Engine</h3>
+            <p>Hardware-accelerated OpenGL 3.3 Core arena paired with Windows Raw Input (<code>WM_INPUT</code>) mouse capture, configurable FOV, hit sparks, and low-latency Win32 PCM audio feedback.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="card-accent accent-blue"></div>
+            <h3>10 Training Scenarios</h3>
+            <p>Train Gridshot, Microshot, Sixshot, Flicking, Tracking, Reactive Tracking, Target Switching, Precision, Speed Training, or fully custom target parameters.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="card-accent accent-purple"></div>
+            <h3>Right-Click ADS Aiming</h3>
+            <p>Configure separate ADS sensitivity multipliers, smooth zoom FOV transitions, and hold or toggle right-click aiming behavior inside training drills.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="card-accent accent-blue"></div>
+            <h3>External Crosshair Overlay</h3>
+            <p>Independent click-through game overlay with automatic Windows foreground process detection, per-game crosshair profiles, and custom executable registration.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="card-accent accent-purple"></div>
+            <h3>Crosshair Studio &amp; Config Lab</h3>
+            <p>Design crisp reticles with live preview, and inspect, decode (<code>Reverse + ASCII -1</code>), diff, and losslessly export game settings inside the read-only Configuration Lab.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="card-accent accent-blue"></div>
+            <h3>SQLite Analytics &amp; System Tray</h3>
+            <p>Track accuracy, reaction latency, hits per minute, and personal leaderboards offline in <code>%LOCALAPPDATA%\ORBAIM\orbaim.db</code> with native Windows System Tray control.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Download & Release Verification Section -->
+    <section class="section section-alt" id="download">
+      <div class="container">
+        <div class="section-head">
+          <h2>Download ORBAIM for Windows</h2>
+          <p>Installer binaries and SHA-256 checksum manifests are served directly from official GitHub Releases.</p>
+        </div>
+
+        <div class="release-panel" id="release-panel">
+          <div class="release-main">
+            <div class="release-status-row">
+              <span class="status-indicator" id="release-status-text">Checking latest GitHub release...</span>
+            </div>
+
+            <h3 class="release-heading" id="release-title">ORBAIM Windows Installer</h3>
+            <p class="release-subtext" id="release-summary">
+              Self-contained 64-bit Windows Setup wizard. Includes the native ORBAIM desktop executable, GLSL shaders, resources, Start Menu shortcuts, and clean uninstaller.
+            </p>
+
+            <div class="release-actions">
+              <a href="#" class="btn btn-primary btn-lg disabled" id="direct-download-btn" aria-disabled="true">
+                <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path d="M10 3v9.5m0 0l-3.5-3.5M10 12.5l3.5-3.5M4 15.5h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                <span id="direct-download-label">Loading Latest Installer...</span>
+              </a>
+
+              <a href="#" class="btn btn-secondary btn-lg is-hidden" id="release-notes-btn" target="_blank" rel="noopener noreferrer">
+                View Release Notes
+              </a>
+            </div>
+          </div>
+
+          <div class="release-manifest">
+            <dl class="manifest-list">
+              <div class="manifest-row">
+                <dt>Version</dt>
+                <dd class="mono" id="manifest-version">—</dd>
+              </div>
+              <div class="manifest-row">
+                <dt>Published</dt>
+                <dd class="mono" id="manifest-date">—</dd>
+              </div>
+              <div class="manifest-row">
+                <dt>Package File</dt>
+                <dd class="mono" id="manifest-filename">ORBAIM-Setup-v*.exe</dd>
+              </div>
+              <div class="manifest-row">
+                <dt>File Size</dt>
+                <dd class="mono" id="manifest-size">—</dd>
+              </div>
+              <div class="manifest-row manifest-hash-row">
+                <dt>SHA-256</dt>
+                <dd class="hash-box">
+                  <code class="mono" id="manifest-sha256">Fetched from SHA256SUMS.txt</code>
+                  <button type="button" class="copy-mini-btn" id="copy-hash-btn" disabled aria-label="Copy SHA-256 checksum">Copy</button>
+                </dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PowerShell One-Line Installer Section -->
+    <section class="section" id="powershell">
+      <div class="container">
+        <div class="ps-layout">
+          <div class="ps-copy">
+            <h2>Install in One PowerShell Command</h2>
+            <p>
+              Prefer terminal installation? Run the signed-release verification script from an ordinary Windows PowerShell prompt without modifying global execution policies or bypassing system security.
+            </p>
+            <ol class="ps-steps">
+              <li>Queries the latest stable ORBAIM release directly from GitHub over HTTPS.</li>
+              <li>Verifies Windows 10/11 64-bit (<code>x64</code>) OS compatibility before downloading.</li>
+              <li>Validates the downloaded installer against <code>SHA256SUMS.txt</code> and aborts if mismatched.</li>
+              <li>Launches the interactive setup wizard and removes temporary files automatically.</li>
+            </ol>
+          </div>
+
+          <div class="ps-terminal-card">
+            <div class="terminal-topbar">
+              <span class="terminal-label">Windows PowerShell (x64)</span>
+              <button type="button" class="copy-cmd-btn" id="copy-ps-btn">Copy Command</button>
+            </div>
+            <pre class="terminal-code"><code id="ps-command-text">irm https://raw.githubusercontent.com/&lt;OWNER&gt;/&lt;REPOSITORY&gt;/&lt;BRANCH&gt;/install.ps1 | iex</code></pre>
+            <div class="terminal-footnote" id="ps-footnote">
+              Resolves the configured GitHub repository automatically once published or configured via <code>Configure-Repo.ps1</code>.
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- System Requirements & Data Safety Section -->
+    <section class="section section-alt" id="requirements">
+      <div class="container">
+        <div class="section-head">
+          <h2>System Requirements &amp; Upgrades</h2>
+          <p>Designed for clean installation, reliable upgrades, and complete preservation of your local training database.</p>
+        </div>
+
+        <div class="req-grid">
+          <div class="req-card">
+            <h3>Runtime Requirements</h3>
+            <ul class="req-list">
+              <li><strong>Operating System:</strong> Windows 10 (64-bit) or Windows 11 (64-bit)</li>
+              <li><strong>Architecture:</strong> x64 (AMD64)</li>
+              <li><strong>Graphics:</strong> OpenGL 3.3-compatible GPU with updated drivers</li>
+              <li><strong>Runtime:</strong> Self-contained .NET 10 bundled inside the installer</li>
+            </ul>
+          </div>
+
+          <div class="req-card">
+            <h3>Upgrades &amp; Data Preservation</h3>
+            <ul class="req-list">
+              <li><strong>Clean Upgrades:</strong> Consistent installer Application ID detects existing installs and updates cleanly without duplicates.</li>
+              <li><strong>User Data Safe:</strong> <code>%LOCALAPPDATA%\ORBAIM\orbaim.db</code> (scores, accuracy history, crosshairs, overlay rules, and config profiles) is never deleted during upgrades or uninstalls.</li>
+              <li><strong>Per-User Default:</strong> Installs without unnecessary administrator UAC prompts while supporting custom directory selection.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="./assets/orbaim-logo.svg" alt="ORBAIM" width="20" height="20" />
+        <span>ORBAIM</span>
+        <span class="footer-ver mono" id="footer-version">v1.0.0</span>
+      </div>
+
+      <div class="footer-links">
+        <a href="#" id="footer-repo-link" target="_blank" rel="noopener noreferrer">GitHub Repository</a>
+        <a href="#" id="footer-releases-link" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="#" id="footer-docs-link" target="_blank" rel="noopener noreferrer">Documentation</a>
+      </div>
+
+      <div class="footer-copy">
+        &copy; <span id="footer-year">2026</span> ORBAIM Project
+      </div>
+    </div>
+  </footer>
+
+  <script src="./release-utils.js"></script>
+  <script src="./script.js"></script>
+</body>
+</html>

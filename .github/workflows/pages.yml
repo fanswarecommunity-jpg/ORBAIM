@@ -1,0 +1,81 @@
+name: Deploy ORBAIM Download Website to GitHub Pages
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "website/**"
+      - "install.ps1"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  deploy-pages:
+    name: Build & Deploy GitHub Pages Site
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Inject live repository metadata into website artifact
+        shell: pwsh
+        run: |
+          $fullRepo = "${{ github.repository }}"
+          $owner = "${{ github.repository_owner }}"
+          $repoName = "${{ github.event.repository.name }}"
+          if ([string]::IsNullOrWhiteSpace($repoName) -and $fullRepo -match '/([^/]+)$') {
+            $repoName = $Matches[1]
+          }
+          $branch = "${{ github.event.repository.default_branch }}"
+          if ([string]::IsNullOrWhiteSpace($branch)) {
+            $branch = "${{ github.ref_name }}"
+          }
+          if ([string]::IsNullOrWhiteSpace($branch)) {
+            $branch = 'main'
+          }
+
+          $config = @{
+            repository = $fullRepo
+            owner      = $owner
+            name       = $repoName
+            branch     = $branch
+          } | ConvertTo-Json -Depth 2
+
+          [System.IO.File]::WriteAllText((Join-Path 'website' 'repo-config.json'), "$config`n", [System.Text.UTF8Encoding]::new($false))
+
+          if (Test-Path 'install.ps1') {
+            $psContent = Get-Content -Path 'install.ps1' -Raw -Encoding UTF8
+            $psContent = $psContent -replace "\`$ConfiguredOwner\s*=\s*'[^']*'", "`$ConfiguredOwner = '$owner'"
+            $psContent = $psContent -replace "\`$ConfiguredRepository\s*=\s*'[^']*'", "`$ConfiguredRepository = '$repoName'"
+            $psContent = $psContent -replace "\`$ConfiguredBranch\s*=\s*'[^']*'", "`$ConfiguredBranch = '$branch'"
+            [System.IO.File]::WriteAllText((Join-Path 'website' 'install.ps1'), $psContent, [System.Text.UTF8Encoding]::new($false))
+          }
+
+          Write-Host "Stamped website/repo-config.json for $fullRepo ($branch)"
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "website"
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
