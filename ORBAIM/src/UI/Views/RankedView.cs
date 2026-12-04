@@ -157,17 +157,21 @@ public sealed class RankedView
             "ELO adjusts automatically after every completed scenario (minimum 10s run) based on accuracy, pace, reaction speed, and difficulty.");
         ImGui.Spacing();
 
+        int cols = availW >= 1110f ? 7 : 6;
+        int rows = (RankCalculator.Ladder.Count + cols - 1) / cols;
+        const float tileH = 52f;
+        float ladderBoxH = rows * tileH + Math.Max(0, rows - 1) * 8f + 28f;
+
         ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
-        if (ImGui.BeginChild("rk_ladder_box", new Vector2(availW, 194f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+        if (ImGui.BeginChild("rk_ladder_box", new Vector2(availW, ladderBoxH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
         {
-            const int cols = 7;
-            float tileW = MathF.Max(110f, (availW - 36f - (cols - 1) * 8f) / cols);
+            float tileW = MathF.Max(120f, (availW - 36f - (cols - 1) * 8f) / cols);
             for (int i = 0; i < RankCalculator.Ladder.Count; i++)
             {
                 var tierDef = RankCalculator.Ladder[i];
                 if (i % cols != 0) ImGui.SameLine(0, 8f);
                 bool isCurrent = rankInfo.Tier == tierDef.Tier;
-                bool hovered = ImGui.IsMouseHoveringRect(ImGui.GetCursorScreenPos(), ImGui.GetCursorScreenPos() + new Vector2(tileW, 48f));
+                bool hovered = ImGui.IsMouseHoveringRect(ImGui.GetCursorScreenPos(), ImGui.GetCursorScreenPos() + new Vector2(tileW, tileH));
                 float wHover = ThemePalette.SmoothWeight($"rk_tile_{tierDef.Tier}", hovered || isCurrent, 1f / 60f, 14f);
 
                 var tileBg = isCurrent
@@ -179,17 +183,25 @@ public sealed class RankedView
 
                 ImGui.PushStyleColor(ImGuiCol.ChildBg, tileBg);
                 ImGui.PushStyleColor(ImGuiCol.Border, tileBorder);
-                if (ImGui.BeginChild($"rk_tile_{tierDef.Tier}", new Vector2(tileW, 48f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+                if (ImGui.BeginChild($"rk_tile_{tierDef.Tier}", new Vector2(tileW, tileH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
                 {
                     var tp0 = ImGui.GetWindowPos();
                     var tdl = ImGui.GetWindowDrawList();
                     if (isCurrent)
                         ThemePalette.DrawTopAccentStripe(tdl, tp0, tileW, tierDef.AccentColor, 2f);
 
-                    tdl.AddCircleFilled(new Vector2(tp0.X + 14f, tp0.Y + 24f), 6f, ImGui.GetColorU32(tierDef.PrimaryColor), 12);
-                    ImGui.SetCursorPos(new Vector2(26f, 6f));
+                    ThemePalette.DrawRankBadge(
+                        tdl,
+                        new Vector2(tp0.X + 22f, tp0.Y + tileH * 0.5f),
+                        15f,
+                        tierDef.Tier,
+                        tierDef.PrimaryColor,
+                        tierDef.AccentColor,
+                        drawBackdropFrame: false);
+
+                    ImGui.SetCursorPos(new Vector2(42f, 8f));
                     ImGui.TextColored(isCurrent ? ThemePalette.TextPrimary : tierDef.AccentColor, tierDef.Name);
-                    ImGui.SetCursorPos(new Vector2(26f, 24f));
+                    ImGui.SetCursorPos(new Vector2(42f, 26f));
                     ImGui.PushFont(imgui.MonoFont);
                     string eloLbl = tierDef.Tier switch
                     {

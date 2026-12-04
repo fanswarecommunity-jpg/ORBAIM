@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Numerics;
 using ORBAIM.Scenarios;
 using ORBAIM.Training;
@@ -269,4 +270,90 @@ public static class RankCalculator
 
     private static double ReactionBonusMsOrZero(this SessionMetrics metrics)
         => metrics.AverageReactionMs > 0 ? metrics.AverageReactionMs : 0;
+}
+
+public readonly record struct RankBadgeAtlasHeader(
+    int Width,
+    int Height,
+    int Cols,
+    int Rows,
+    int CellSize);
+
+public static class RankBadgeAtlasLayout
+{
+    public const int HeaderBytes = 20;
+    public const int SpriteSlotCount = 20;
+
+    public static bool TryParseHeader(ReadOnlySpan<byte> data, out RankBadgeAtlasHeader header)
+    {
+        if (data.Length < HeaderBytes)
+        {
+            header = default;
+            return false;
+        }
+
+        int width = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(0, 4));
+        int height = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(4, 4));
+        int cols = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(8, 4));
+        int rows = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(12, 4));
+        int cell = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(16, 4));
+
+        if (width <= 0 || height <= 0 || cols <= 0 || rows <= 0 || cell <= 0)
+        {
+            header = default;
+            return false;
+        }
+
+        long expectedBytes = HeaderBytes + (long)width * height * 4L;
+        if (data.Length < expectedBytes || width < cols * cell || height < rows * cell)
+        {
+            header = default;
+            return false;
+        }
+
+        header = new RankBadgeAtlasHeader(width, height, cols, rows, cell);
+        return true;
+    }
+
+    public static int GetSlotIndex(RankTier tier)
+    {
+        if (tier == RankTier.NoRank)
+            return -1;
+
+        int idx = (int)tier - 1;
+        return idx is >= 0 and < SpriteSlotCount ? idx : -1;
+    }
+
+    public static bool TryGetTileUv(
+        RankTier tier,
+        RankBadgeAtlasHeader header,
+        out Vector2 uvMin,
+        out Vector2 uvMax)
+    {
+        int slot = GetSlotIndex(tier);
+        if (slot < 0 || header.Width <= 0 || header.Height <= 0 || header.Cols <= 0 || header.Rows <= 0 || header.CellSize <= 0)
+        {
+            uvMin = Vector2.Zero;
+            uvMax = Vector2.One;
+            return false;
+        }
+
+        int col = slot % header.Cols;
+        int row = slot / header.Cols;
+        if (row >= header.Rows)
+        {
+            uvMin = Vector2.Zero;
+            uvMax = Vector2.One;
+            return false;
+        }
+
+        float pxMin = col * header.CellSize + 0.5f;
+        float pyMin = row * header.CellSize + 0.5f;
+        float pxMax = (col + 1) * header.CellSize - 0.5f;
+        float pyMax = (row + 1) * header.CellSize - 0.5f;
+
+        uvMin = new Vector2(pxMin / header.Width, pyMin / header.Height);
+        uvMax = new Vector2(pxMax / header.Width, pyMax / header.Height);
+        return true;
+    }
 }

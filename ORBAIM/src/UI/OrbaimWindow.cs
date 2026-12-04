@@ -113,6 +113,7 @@ public sealed class OrbaimWindow : GameWindow
         string shaderRoot = Path.Combine(AppContext.BaseDirectory, "Shaders");
         _arenaRenderer = new ArenaSceneRenderer(shaderRoot);
         _imgui = new ImGuiController(ClientSize.X, ClientSize.Y);
+        ThemePalette.SetRankBadgeAtlas(_imgui.RankBadgeAtlasTextureId, _imgui.RankBadgeAtlas);
         ThemePalette.ApplyStyle(_settings.AccentPreset);
 
         unsafe
@@ -1050,6 +1051,7 @@ public sealed class OrbaimWindow : GameWindow
         _rawInput.Dispose();
         _sound.Dispose();
         _arenaRenderer?.Dispose();
+        ThemePalette.ClearRankBadgeAtlas();
         _imgui?.Dispose();
         _iconHelper.Dispose();
         base.OnUnload();

@@ -13,7 +13,7 @@ ORBAIM is a native Windows desktop aim training and crosshair overlay applicatio
 
 - **3D Aim Training Engine**: OpenGL 3.3 Core arena with Raw Input mouse capture, configurable FOV, hit sparks, and low-latency procedural Win32 PCM audio feedback.
 - **12 Training Scenarios (Including Tactical Bots)**: `Gridshot`, `Microshot`, `Sixshot`, `Flicking`, `Tracking`, `Reactive Tracking`, `Target Switching`, `Precision`, `Speed Training`, `Dummy Practice` (250 HP strafing bots with floating HP bars), `Sniper Practice` (headshot-multiplier peeking bots), and `Custom Scenario`.
-- **Competitive Ranked ELO System**: Offline ELO calculation and rank ladder (`No Rank`, `Bronze 1–3`, `Silver 1–3`, `Gold 1–3`, `Platinum 1–3`, `Diamond 1–3`, `Onyx 1–3`, `Nemesis`, and `Archnemesis Top 100 – #1`) with match history and peak tracking.
+- **Competitive Ranked ELO System**: Offline ELO calculation and rank ladder with custom emblem artwork (`No Rank`, `Bronze 1–3`, `Silver 1–3`, `Gold 1–3`, `Platinum 1–3`, `Diamond 1–3`, `Onyx 1–3`, `Nemesis`, and `Archnemesis Top 100 – #1`), match history, and peak tracking.
 - **Right-Click ADS Aiming**: Dedicated ADS sensitivity multiplier, smooth zoom FOV transition, and hold or toggle ADS behavior.
 - **External Crosshair Overlay**: Transparent, click-through overlay over running games with automatic Windows foreground process detection, per-game crosshair profiles, and custom executable paths.
 - **Crosshair Studio & Configuration Lab**: Interactive reticle designer plus a read-only Configuration Lab for inspecting, decoding (`Reverse + ASCII -1`), diffing, and exporting game configuration files.
@@ -37,7 +37,7 @@ ORBAIM is a native Windows desktop aim training and crosshair overlay applicatio
 1. Download the latest `ORBAIM-Setup-vX.Y.Z.exe` from the [ORBAIM Download Page](https://fanswarecommunity-jpg.github.io/ORBAIM/) or [GitHub Releases](https://github.com/fanswarecommunity-jpg/ORBAIM/releases).
 2. *(Optional)* Verify the SHA-256 digest against the attached `SHA256SUMS.txt`:
    ```powershell
-   Get-FileHash .\ORBAIM-Setup-v1.0.1.exe -Algorithm SHA256
+   Get-FileHash .\ORBAIM-Setup-v1.0.2.exe -Algorithm SHA256
    ```
 3. Run `ORBAIM-Setup-vX.Y.Z.exe`, choose your install folder (defaults to `%LOCALAPPDATA%\Programs\ORBAIM` or Program Files), and optionally enable the desktop shortcut.
 
@@ -94,10 +94,10 @@ Or push a semantic version tag directly:
 
 ```powershell
 git add -A
-git commit -m "Publish ORBAIM v1.0.1"
+git commit -m "Publish ORBAIM v1.0.2"
 git push origin main
-git tag v1.0.1
-git push origin v1.0.1
+git tag v1.0.2
+git push origin v1.0.2
 ```
 
 The `.github/workflows/release.yml` workflow builds on `windows-latest`, runs the `ORBAIM.Tests` xUnit suite, compiles `Installer\ORBAIM.iss`, computes `SHA256SUMS.txt`, and publishes both assets to [GitHub Releases](https://github.com/fanswarecommunity-jpg/ORBAIM/releases). You can also trigger it manually via **Actions → Build & Publish ORBAIM Windows Release → Run workflow**.

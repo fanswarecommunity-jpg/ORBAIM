@@ -130,4 +130,50 @@ public sealed class RankAndUpdaterTests
         Assert.Equal("ORBAIM-Setup-v1.0.2.exe", fileName);
         Assert.Equal("fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210", sha);
     }
+
+    [Fact]
+    public void RankBadgeAtlasLayout_ParsesHeaderAndMapsAllTwentyRankSpritesUniquely()
+    {
+        byte[] validHeaderPlusPixels = new byte[RankBadgeAtlasLayout.HeaderBytes + 480 * 384 * 4];
+        BitConverter.GetBytes(480).CopyTo(validHeaderPlusPixels, 0);
+        BitConverter.GetBytes(384).CopyTo(validHeaderPlusPixels, 4);
+        BitConverter.GetBytes(5).CopyTo(validHeaderPlusPixels, 8);
+        BitConverter.GetBytes(4).CopyTo(validHeaderPlusPixels, 12);
+        BitConverter.GetBytes(96).CopyTo(validHeaderPlusPixels, 16);
+
+        Assert.True(RankBadgeAtlasLayout.TryParseHeader(validHeaderPlusPixels, out var header));
+        Assert.Equal(480, header.Width);
+        Assert.Equal(384, header.Height);
+        Assert.Equal(5, header.Cols);
+        Assert.Equal(4, header.Rows);
+        Assert.Equal(96, header.CellSize);
+
+        Assert.False(RankBadgeAtlasLayout.TryParseHeader(validHeaderPlusPixels.AsSpan(0, 12), out _));
+        Assert.False(RankBadgeAtlasLayout.TryParseHeader(validHeaderPlusPixels.AsSpan(0, 100), out _));
+
+        Assert.Equal(-1, RankBadgeAtlasLayout.GetSlotIndex(RankTier.NoRank));
+        Assert.False(RankBadgeAtlasLayout.TryGetTileUv(RankTier.NoRank, header, out _, out _));
+
+        var seenSlots = new HashSet<int>();
+        foreach (var def in RankCalculator.Ladder)
+        {
+            if (def.Tier == RankTier.NoRank)
+                continue;
+
+            int slot = RankBadgeAtlasLayout.GetSlotIndex(def.Tier);
+            Assert.InRange(slot, 0, RankBadgeAtlasLayout.SpriteSlotCount - 1);
+            Assert.True(seenSlots.Add(slot), $"Duplicate slot index {slot} for {def.Tier}");
+
+            Assert.True(RankBadgeAtlasLayout.TryGetTileUv(def.Tier, header, out var uvMin, out var uvMax));
+            Assert.InRange(uvMin.X, 0f, 1f);
+            Assert.InRange(uvMin.Y, 0f, 1f);
+            Assert.InRange(uvMax.X, 0f, 1f);
+            Assert.InRange(uvMax.Y, 0f, 1f);
+            Assert.True(uvMax.X > uvMin.X && uvMax.Y > uvMin.Y);
+        }
+
+        Assert.Equal(RankBadgeAtlasLayout.SpriteSlotCount, seenSlots.Count);
+        Assert.Equal(18, RankBadgeAtlasLayout.GetSlotIndex(RankTier.Nemesis));
+        Assert.Equal(19, RankBadgeAtlasLayout.GetSlotIndex(RankTier.Archnemesis));
+    }
 }

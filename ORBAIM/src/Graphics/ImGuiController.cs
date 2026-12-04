@@ -1,9 +1,11 @@
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using ImGuiNET;
 using OpenTK.Graphics.OpenGL4;
 using OpenTK.Mathematics;
 using OpenTK.Windowing.Desktop;
 using OpenTK.Windowing.GraphicsLibraryFramework;
+using ORBAIM.Core;
 using NumVec2 = System.Numerics.Vector2;
 
 namespace ORBAIM.Graphics;
@@ -15,6 +17,7 @@ public sealed class ImGuiController : IDisposable
     private int _vertexBuffer;
     private int _indexBuffer;
     private int _fontTexture;
+    private int _rankBadgeAtlasTexture;
     private int _shader;
     private int _attribLocationTex;
     private int _attribLocationProjMtx;
@@ -25,6 +28,8 @@ public sealed class ImGuiController : IDisposable
     public ImFontPtr HeadingFont { get; private set; }
     public ImFontPtr DisplayFont { get; private set; }
     public ImFontPtr MonoFont { get; private set; }
+    public IntPtr RankBadgeAtlasTextureId { get; private set; }
+    public RankBadgeAtlasHeader RankBadgeAtlas { get; private set; }
 
     public ImGuiController(int width, int height)
     {
@@ -40,6 +45,7 @@ public sealed class ImGuiController : IDisposable
 
         LoadFonts(io);
         CreateDeviceResources();
+        LoadRankBadgeAtlasTexture();
     }
 
     private void LoadFonts(ImGuiIOPtr io)
@@ -87,6 +93,70 @@ public sealed class ImGuiController : IDisposable
 
         io.Fonts.SetTexID((IntPtr)_fontTexture);
         io.Fonts.ClearTexData();
+    }
+
+    private unsafe void LoadRankBadgeAtlasTexture()
+    {
+        try
+        {
+            byte[]? raw = LoadEmbeddedOrDiskResource(
+                "ORBAIM.Resources.rank_badges.rgba",
+                Path.Combine("Resources", "rank_badges.rgba"));
+            if (raw is null || !RankBadgeAtlasLayout.TryParseHeader(raw, out var header))
+                return;
+
+            _rankBadgeAtlasTexture = GL.GenTexture();
+            GL.BindTexture(TextureTarget.Texture2D, _rankBadgeAtlasTexture);
+            GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Linear);
+            GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
+            GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
+            GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
+            GL.PixelStore(PixelStoreParameter.UnpackRowLength, 0);
+            GL.PixelStore(PixelStoreParameter.UnpackAlignment, 4);
+
+            fixed (byte* pxPtr = &raw[RankBadgeAtlasLayout.HeaderBytes])
+            {
+                GL.TexImage2D(
+                    TextureTarget.Texture2D,
+                    0,
+                    PixelInternalFormat.Rgba,
+                    header.Width,
+                    header.Height,
+                    0,
+                    PixelFormat.Rgba,
+                    PixelType.UnsignedByte,
+                    (IntPtr)pxPtr);
+            }
+
+            GL.BindTexture(TextureTarget.Texture2D, 0);
+            RankBadgeAtlasTextureId = (IntPtr)_rankBadgeAtlasTexture;
+            RankBadgeAtlas = header;
+        }
+        catch
+        {
+            if (_rankBadgeAtlasTexture != 0)
+            {
+                GL.DeleteTexture(_rankBadgeAtlasTexture);
+                _rankBadgeAtlasTexture = 0;
+            }
+            RankBadgeAtlasTextureId = IntPtr.Zero;
+            RankBadgeAtlas = default;
+        }
+    }
+
+    private static byte[]? LoadEmbeddedOrDiskResource(string resourceName, string relativeDiskFallback)
+    {
+        var asm = Assembly.GetExecutingAssembly();
+        using var stream = asm.GetManifestResourceStream(resourceName);
+        if (stream is not null)
+        {
+            using var ms = new MemoryStream();
+            stream.CopyTo(ms);
+            return ms.ToArray();
+        }
+
+        string diskPath = Path.Combine(AppContext.BaseDirectory, relativeDiskFallback);
+        return File.Exists(diskPath) ? File.ReadAllBytes(diskPath) : null;
     }
 
     private void CreateDeviceResources()
@@ -339,6 +409,12 @@ public sealed class ImGuiController : IDisposable
 
     public void Dispose()
     {
+        if (_rankBadgeAtlasTexture != 0)
+        {
+            GL.DeleteTexture(_rankBadgeAtlasTexture);
+            _rankBadgeAtlasTexture = 0;
+            RankBadgeAtlasTextureId = IntPtr.Zero;
+        }
         GL.DeleteTexture(_fontTexture);
         GL.DeleteBuffer(_vertexBuffer);
         GL.DeleteBuffer(_indexBuffer);

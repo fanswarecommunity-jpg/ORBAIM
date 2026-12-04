@@ -9,6 +9,8 @@ namespace ORBAIM.UI;
 public static class ThemePalette
 {
     private static readonly Dictionary<string, float> HoverWeights = new(StringComparer.Ordinal);
+    private static IntPtr _rankBadgeAtlasTex;
+    private static RankBadgeAtlasHeader _rankBadgeAtlasHeader;
 
     public static readonly Vector2 DefaultWindowPadding = new(16f, 14f);
 
@@ -189,19 +191,71 @@ public static class ThemePalette
         dl.AddLine(new Vector2(center.X, center.Y + inner), new Vector2(center.X, center.Y + outer), tickCol, 1.6f);
     }
 
-    public static void DrawRankBadge(ImDrawListPtr dl, Vector2 center, float radius, RankInfo rank)
+    public static void SetRankBadgeAtlas(IntPtr textureId, RankBadgeAtlasHeader header)
     {
+        _rankBadgeAtlasTex = textureId;
+        _rankBadgeAtlasHeader = header;
+    }
+
+    public static void ClearRankBadgeAtlas()
+    {
+        _rankBadgeAtlasTex = IntPtr.Zero;
+        _rankBadgeAtlasHeader = default;
+    }
+
+    public static void DrawRankBadge(ImDrawListPtr dl, Vector2 center, float radius, RankInfo rank, bool drawBackdropFrame = true)
+        => DrawRankBadge(dl, center, radius, rank.Tier, rank.PrimaryColor, rank.AccentColor, drawBackdropFrame);
+
+    public static void DrawRankBadge(
+        ImDrawListPtr dl,
+        Vector2 center,
+        float radius,
+        RankTier tier,
+        Vector4 primaryColor,
+        Vector4 accentColor,
+        bool drawBackdropFrame = true)
+    {
+        if (tier != RankTier.NoRank &&
+            _rankBadgeAtlasTex != IntPtr.Zero &&
+            RankBadgeAtlasLayout.TryGetTileUv(tier, _rankBadgeAtlasHeader, out var uvMin, out var uvMax))
+        {
+            if (drawBackdropFrame)
+            {
+                uint glow = ImGui.GetColorU32(new Vector4(primaryColor.X, primaryColor.Y, primaryColor.Z, 0.22f));
+                uint plate = ImGui.GetColorU32(BgApp);
+                uint ring = ImGui.GetColorU32(new Vector4(primaryColor.X, primaryColor.Y, primaryColor.Z, 0.65f));
+                dl.AddCircleFilled(center, radius * 1.06f, glow, 28);
+                dl.AddCircleFilled(center, radius * 0.96f, plate, 28);
+                dl.AddCircle(center, radius * 0.96f, ring, 28, 1.6f);
+            }
+            else
+            {
+                uint subtleGlow = ImGui.GetColorU32(new Vector4(primaryColor.X, primaryColor.Y, primaryColor.Z, 0.16f));
+                dl.AddCircleFilled(center, radius * 0.92f, subtleGlow, 20);
+            }
+
+            float half = drawBackdropFrame ? radius * 0.88f : radius;
+            dl.AddImage(
+                _rankBadgeAtlasTex,
+                new Vector2(center.X - half, center.Y - half),
+                new Vector2(center.X + half, center.Y + half),
+                uvMin,
+                uvMax,
+                0xFFFFFFFF);
+            return;
+        }
+
         uint bgCol = ImGui.GetColorU32(BgApp);
-        uint glowCol = ImGui.GetColorU32(new Vector4(rank.PrimaryColor.X, rank.PrimaryColor.Y, rank.PrimaryColor.Z, 0.24f));
-        uint ringCol = ImGui.GetColorU32(rank.PrimaryColor);
-        uint highCol = ImGui.GetColorU32(rank.AccentColor);
+        uint glowCol = ImGui.GetColorU32(new Vector4(primaryColor.X, primaryColor.Y, primaryColor.Z, 0.24f));
+        uint ringCol = ImGui.GetColorU32(primaryColor);
+        uint highCol = ImGui.GetColorU32(accentColor);
         uint coreDark = ImGui.GetColorU32(BgNested);
 
         dl.AddCircleFilled(center, radius * 1.06f, glowCol, 28);
         dl.AddCircleFilled(center, radius * 0.94f, bgCol, 28);
         dl.AddCircle(center, radius * 0.94f, ringCol, 28, 2.2f);
 
-        // Inner tactical diamond / shield polygon
+        // Inner tactical diamond / shield polygon (used for No Rank and headless fallback)
         float r = radius * 0.62f;
         var top = new Vector2(center.X, center.Y - r);
         var right = new Vector2(center.X + r * 0.85f, center.Y - r * 0.12f);
@@ -211,15 +265,14 @@ public static class ThemePalette
         dl.AddQuadFilled(top, right, bottom, left, coreDark);
         dl.AddQuad(top, right, bottom, left, highCol, 1.8f);
 
-        if (rank.Tier == RankTier.NoRank)
+        if (tier == RankTier.NoRank)
         {
             dl.AddLine(new Vector2(center.X - r * 0.35f, center.Y), new Vector2(center.X + r * 0.35f, center.Y), highCol, 2.2f);
             return;
         }
 
-        if (rank.Tier == RankTier.Archnemesis)
+        if (tier == RankTier.Archnemesis)
         {
-            // Crown spikes + gold core
             dl.AddTriangleFilled(
                 new Vector2(center.X - r * 0.55f, center.Y - r * 0.45f),
                 new Vector2(center.X - r * 0.25f, center.Y - r * 0.95f),
@@ -232,7 +285,7 @@ public static class ThemePalette
                 highCol);
             dl.AddCircleFilled(center, r * 0.28f, ringCol, 16);
         }
-        else if (rank.Tier == RankTier.Nemesis)
+        else if (tier == RankTier.Nemesis)
         {
             dl.AddCircleFilled(center, r * 0.32f, ringCol, 16);
             dl.AddLine(new Vector2(center.X - r * 0.52f, center.Y - r * 0.32f), new Vector2(center.X + r * 0.52f, center.Y + r * 0.32f), highCol, 2f);
@@ -240,7 +293,7 @@ public static class ThemePalette
         }
         else
         {
-            int pips = ((int)rank.Tier - 1) % 3 + 1;
+            int pips = ((int)tier - 1) % 3 + 1;
             float spacing = r * 0.24f;
             float baseY = center.Y + r * 0.16f - (pips - 1) * spacing * 0.45f;
             for (int p = 0; p < pips; p++)
