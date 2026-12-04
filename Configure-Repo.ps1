@@ -3,7 +3,7 @@
     Binds ORBAIM distribution files (install.ps1, READMEs, website config) to the actual GitHub repository.
 .DESCRIPTION
     Reads owner, repository name, and branch from local Git (`git remote get-url origin`) or explicit parameters,
-    and updates install.ps1, website/repo-config.json, README.md, and ORBAIM/README.md without inventing any URLs.
+    and updates install.ps1, docs/repo-config.json, README.md, and ORBAIM/README.md without inventing any URLs.
 #>
 
 [CmdletBinding()]
@@ -65,10 +65,10 @@ if (Test-Path $InstallScriptPath) {
     Write-Host '  Updated install.ps1'
 }
 
-# 2. Update website/repo-config.json
-$WebsiteDir = Join-Path $RepoRoot 'website'
-if (Test-Path $WebsiteDir) {
-    $ConfigPath = Join-Path $WebsiteDir 'repo-config.json'
+# 2. Update docs/repo-config.json
+$DocsDir = Join-Path $RepoRoot 'docs'
+if (Test-Path $DocsDir) {
+    $ConfigPath = Join-Path $DocsDir 'repo-config.json'
     $json = @{
         repository = $FullRepo
         owner      = $Owner
@@ -76,7 +76,7 @@ if (Test-Path $WebsiteDir) {
         branch     = $Branch
     } | ConvertTo-Json -Depth 3
     [System.IO.File]::WriteAllText($ConfigPath, "$json`n", [System.Text.UTF8Encoding]::new($false))
-    Write-Host '  Updated website/repo-config.json'
+    Write-Host '  Updated docs/repo-config.json'
 }
 
 # 3. Update README files if placeholder coordinates are present

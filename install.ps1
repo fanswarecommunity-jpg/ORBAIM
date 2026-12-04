@@ -5,9 +5,9 @@
     Downloads the latest stable ORBAIM Windows installer from GitHub Releases over HTTPS,
     verifies its SHA-256 checksum against SHA256SUMS.txt, and launches the interactive setup.
 .EXAMPLE
-    irm https://raw.githubusercontent.com/<OWNER>/<REPOSITORY>/<BRANCH>/install.ps1 | iex
+    irm https://raw.githubusercontent.com/fanswarecommunity-jpg/ORBAIM/main/install.ps1 | iex
 .EXAMPLE
-    .\install.ps1 -Repository "<OWNER>/<REPOSITORY>"
+    .\install.ps1 -Repository "fanswarecommunity-jpg/ORBAIM"
 #>
 
 [CmdletBinding()]
@@ -18,10 +18,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-# Populated automatically by Configure-Repo.ps1 or GitHub Pages deployment.
-# Leave empty until configured for a real GitHub repository.
-$ConfiguredOwner = ''
-$ConfiguredRepository = ''
+# Configured for https://github.com/fanswarecommunity-jpg/ORBAIM
+$ConfiguredOwner = 'fanswarecommunity-jpg'
+$ConfiguredRepository = 'ORBAIM'
 $ConfiguredBranch = 'main'
 
 function Write-OrbaimStep {

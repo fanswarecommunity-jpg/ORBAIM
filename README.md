@@ -4,6 +4,9 @@
 
 ORBAIM is a native Windows desktop aim training and crosshair overlay application built with C# / .NET 10, OpenTK (OpenGL 3.3 Core), Dear ImGui (`ImGui.NET`), Windows Raw Input (`WM_INPUT`), `Microsoft.Data.Sqlite`, and Win32 native platform APIs.
 
+- **Official Download Website (GitHub Pages)**: https://fanswarecommunity-jpg.github.io/ORBAIM/
+- **GitHub Repository**: https://github.com/fanswarecommunity-jpg/ORBAIM
+
 ---
 
 ## Key Features
@@ -28,9 +31,9 @@ ORBAIM is a native Windows desktop aim training and crosshair overlay applicatio
 
 ## Installing ORBAIM (End Users)
 
-### Option 1: Windows Installer (`ORBAIM-Setup-vX.Y.Z.exe`)
+### Option 1: Official Download Page or Windows Installer (`ORBAIM-Setup-vX.Y.Z.exe`)
 
-1. Download the latest `ORBAIM-Setup-vX.Y.Z.exe` from the **GitHub Releases** page (or the official GitHub Pages download website once deployed).
+1. Download the latest `ORBAIM-Setup-vX.Y.Z.exe` from the [ORBAIM Download Page](https://fanswarecommunity-jpg.github.io/ORBAIM/) or [GitHub Releases](https://github.com/fanswarecommunity-jpg/ORBAIM/releases).
 2. *(Optional)* Verify the SHA-256 digest against the attached `SHA256SUMS.txt`:
    ```powershell
    Get-FileHash .\ORBAIM-Setup-v1.0.0.exe -Algorithm SHA256
@@ -39,12 +42,10 @@ ORBAIM is a native Windows desktop aim training and crosshair overlay applicatio
 
 ### Option 2: PowerShell One-Line Install
 
-> **Repository Setup Note:** Because this workspace copy was packaged without a `.git` directory, run `.\Configure-Repo.ps1` once inside your synchronized GitHub repository so `install.ps1` and this README contain your exact `<OWNER>`, `<REPOSITORY>`, and `<BRANCH>`.
-
-Once configured and pushed, users can install ORBAIM in a single Windows PowerShell command:
+Run directly from a standard Windows PowerShell prompt:
 
 ```powershell
-irm https://raw.githubusercontent.com/<OWNER>/<REPOSITORY>/<BRANCH>/install.ps1 | iex
+irm https://raw.githubusercontent.com/fanswarecommunity-jpg/ORBAIM/main/install.ps1 | iex
 ```
 
 `install.ps1` runs entirely over HTTPS, validates Windows 10/11 x64, downloads `ORBAIM-Setup-v*.exe` and `SHA256SUMS.txt`, strictly verifies the SHA-256 checksum (aborting if mismatched), launches the interactive setup wizard, and cleans up temporary files automatically.
@@ -61,24 +62,14 @@ irm https://raw.githubusercontent.com/<OWNER>/<REPOSITORY>/<BRANCH>/install.ps1 
 
 ## Building & Publishing (Maintainers)
 
-### 1. Bind Repository Coordinates (One-Time Setup)
-
-Inside your cloned GitHub repository on Windows:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\Configure-Repo.ps1
-```
-
-This reads `git remote get-url origin` and stamps your real repository coordinates into `install.ps1`, `website/repo-config.json`, `README.md`, and `ORBAIM/README.md`.
-
-### 2. Build Standalone `ORBAIM.exe`
+### 1. Build Standalone `ORBAIM.exe`
 
 ```powershell
 cd ORBAIM
 powershell -ExecutionPolicy Bypass -File .\Build.ps1
 ```
 
-### 3. Build Windows Installer (`ORBAIM-Setup-vX.Y.Z.exe`) & `SHA256SUMS.txt`
+### 2. Build Windows Installer (`ORBAIM-Setup-vX.Y.Z.exe`) & `SHA256SUMS.txt`
 
 Requires **.NET 10 SDK (x64)** and **Inno Setup 6** (`ISCC.exe`):
 
@@ -90,7 +81,7 @@ Outputs:
 - `Releases\ORBAIM-Setup-vX.Y.Z.exe`
 - `Releases\SHA256SUMS.txt`
 
-### 4. Publish an Automated GitHub Release
+### 3. Publish an Automated GitHub Release
 
 Push a semantic version tag matching `v*.*.*`:
 
@@ -99,10 +90,8 @@ git tag v1.0.0
 git push origin v1.0.0
 ```
 
-The `.github/workflows/release.yml` workflow builds on `windows-latest`, runs the `ORBAIM.Tests` xUnit suite, compiles `Installer\ORBAIM.iss`, computes `SHA256SUMS.txt`, and publishes both assets to GitHub Releases.
+The `.github/workflows/release.yml` workflow builds on `windows-latest`, runs the `ORBAIM.Tests` xUnit suite, compiles `Installer\ORBAIM.iss`, computes `SHA256SUMS.txt`, and publishes both assets to [GitHub Releases](https://github.com/fanswarecommunity-jpg/ORBAIM/releases).
 
-### 5. Enable the GitHub Pages Download Website
+### 4. GitHub Pages Website (`main` / `docs`)
 
-1. Push your repository (including `.github/workflows/pages.yml` and `website/`) to your default branch (`main`).
-2. On GitHub, open **Settings → Pages** and set **Build and deployment → Source** to **GitHub Actions**.
-3. The `Deploy ORBAIM Download Website to GitHub Pages` workflow automatically injects `${{ github.repository }}` into the deployed `website/` artifact and publishes the static download site.
+The download website lives directly in `docs/` on branch `main` and publishes to https://fanswarecommunity-jpg.github.io/ORBAIM/ when GitHub Pages is set to **Deploy from a branch → `main` → `/docs`**.

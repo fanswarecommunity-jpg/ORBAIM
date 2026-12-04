@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-await import('../website/release-utils.js');
+await import('../docs/release-utils.js');
 const utils = globalThis.OrbaimReleaseUtils;
 
 test('isValidSlug accepts valid owner/repo slugs and rejects invalid inputs', () => {
