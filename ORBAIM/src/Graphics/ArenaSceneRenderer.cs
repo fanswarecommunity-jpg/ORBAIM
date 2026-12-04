@@ -2,6 +2,7 @@ using ImGuiNET;
 using OpenTK.Graphics.OpenGL4;
 using OpenTK.Mathematics;
 using ORBAIM.Core;
+using ORBAIM.Scenarios;
 using ORBAIM.Training;
 using NumVec2 = System.Numerics.Vector2;
 using NumVec4 = System.Numerics.Vector4;
