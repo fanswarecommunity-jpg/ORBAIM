@@ -1,0 +1,6 @@
+{
+  "name": "ORBAIM",
+  "description": "High-performance FPS Aim Trainer & Configuration Intelligence System with modular decoding, learning mode, comparison, and 3D training scenarios.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,992 @@
+using System.Collections.Concurrent;
+using System.ComponentModel;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using ImGuiNET;
+using OpenTK.Graphics.OpenGL4;
+using OpenTK.Windowing.Common;
+using OpenTK.Windowing.Common.Input;
+using OpenTK.Windowing.Desktop;
+using OpenTK.Windowing.GraphicsLibraryFramework;
+using ORBAIM.Audio;
+using ORBAIM.Core;
+using ORBAIM.Graphics;
+using ORBAIM.Input;
+using ORBAIM.Overlay;
+using ORBAIM.Platform;
+using ORBAIM.Scenarios;
+using ORBAIM.Storage;
+using ORBAIM.Training;
+using ORBAIM.UI.Views;
+using NumVec2 = System.Numerics.Vector2;
+using NumVec4 = System.Numerics.Vector4;
+
+namespace ORBAIM.UI;
+
+public sealed class OrbaimWindow : GameWindow
+{
+    private const int SW_HIDE = 0;
+    private const int SW_SHOWMAXIMIZED = 3;
+    private const int SW_RESTORE = 9;
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool BringWindowToTop(IntPtr hWnd);
+
+    private readonly SqliteRepository _db;
+    private readonly TrainingEngine _engine = new();
+    private readonly AdsController _adsController = new();
+    private readonly HighPrecisionTimer _timer = new();
+    private readonly RawInputManager _rawInput = new();
+    private readonly NativeSoundEngine _sound = new();
+    private readonly NativeTrayService _trayService = new();
+    private readonly ConcurrentQueue<Action> _pendingUiActions = new();
+
+    private readonly TrainingView _trainingView = new();
+    private readonly CrosshairOverlayView _crosshairOverlayView = new();
+    private readonly ConfigurationLabView _configLabView = new();
+    private readonly StatisticsView _statisticsView = new();
+    private readonly LeaderboardsView _leaderboardsView = new();
+    private readonly SettingsView _settingsView;
+    private readonly OverlayCoordinator _overlayCoordinator;
+    private readonly AppIconHelper _iconHelper = new();
+
+    private ArenaSceneRenderer? _arenaRenderer;
+    private ImGuiController? _imgui;
+    private IntPtr _hwnd;
+
+    private UserSettings _settings;
+    private NavSection _activeNav = NavSection.Home;
+    private PlayPhase _playPhase = PlayPhase.Ready;
+    private ScenarioConfig _selectedScenario = ScenarioPresets.All[0];
+    private AdsFrameOutput _adsState;
+
+    private List<TrainingSessionRecord> _sessions = [];
+    private List<TrainingSessionRecord> _topRuns = [];
+    private List<ScenarioBestSummary> _scenarioBests = [];
+    private List<SavedProfileRecord> _profiles = [];
+
+    private OpenTK.Mathematics.Vector2 _lastMousePos;
+    private bool _hasLastMouse;
+    private bool _isDraggingTitleBar;
+    private OpenTK.Mathematics.Vector2 _dragStartMouse;
+    private float _frameDelta = 1f / 60f;
+    private float _smoothedFps = 60f;
+    private float _smoothedFrameMs = 16.7f;
+
+    // System Tray & Restore Geometry State
+    private OpenTK.Mathematics.Vector2i _savedLocation;
+    private OpenTK.Mathematics.Vector2i _savedSize = new(1440, 900);
+    private bool _wasMaximizedBeforeTray;
+    private bool _hiddenToTray;
+    private bool _trayBalloonShownOnce;
+    private bool _forceExit;
+    private bool _lastTrayOverlayEnabled;
+    private bool _lastTrayWindowVisible = true;
+
+    public OrbaimWindow(GameWindowSettings gwSettings, NativeWindowSettings nwSettings, SqliteRepository db)
+        : base(gwSettings, nwSettings)
+    {
+        _db = db;
+        _settings = _db.LoadSettings();
+        _settingsView = new SettingsView(_settings);
+        _overlayCoordinator = new OverlayCoordinator(_db, _settings.Crosshair);
+        RefreshCachedData();
+        TryApplyRuntimeWindowIcon();
+    }
+
+    protected override void OnLoad()
+    {
+        base.OnLoad();
+        GL.ClearColor(0.027f, 0.035f, 0.055f, 1.0f);
+        GL.Enable(EnableCap.DepthTest);
+
+        string shaderRoot = Path.Combine(AppContext.BaseDirectory, "Shaders");
+        _arenaRenderer = new ArenaSceneRenderer(shaderRoot);
+        _imgui = new ImGuiController(ClientSize.X, ClientSize.Y);
+        ThemePalette.ApplyStyle(_settings.AccentPreset);
+
+        unsafe
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                _hwnd = GLFW.GetWin32Window(WindowPtr);
+                if (_hwnd != IntPtr.Zero)
+                    _rawInput.Register(_hwnd);
+            }
+        }
+
+        ApplySettings(_settings, applyWindowGeometry: true);
+        TryApplyRuntimeWindowIcon();
+        _iconHelper.ApplyToWin32Window(_hwnd);
+
+        _savedLocation = Location;
+        _savedSize = ClientSize;
+        _overlayCoordinator.Start(_hwnd);
+
+        _trayService.OpenRequested += () => _pendingUiActions.Enqueue(RestoreFromTray);
+        _trayService.ShowHideRequested += () => _pendingUiActions.Enqueue(ToggleTrayVisibility);
+        _trayService.ToggleOverlayRequested += () => _pendingUiActions.Enqueue(ToggleOverlayFromTray);
+        _trayService.SettingsRequested += () => _pendingUiActions.Enqueue(() =>
+        {
+            RestoreFromTray();
+            NavigateTo(NavSection.Settings);
+        });
+        _trayService.ExitRequested += () => _pendingUiActions.Enqueue(ForceExitApplication);
+
+        _trayService.Start(_iconHelper.GetTrayIconHandle());
+        SyncTrayState(force: true);
+
+        _engine.HitOccurred += destroyed => _sound.PlayHit(destroyed);
+        _engine.MissOccurred += () => _sound.PlayMiss();
+        _engine.SessionCompleted += HandleSessionCompleted;
+        _engine.PreparePreview(_selectedScenario);
+
+        if (_settings.SystemTray.StartMinimizedToTray && OperatingSystem.IsWindows())
+        {
+            HideToTray(showBalloon: false);
+        }
+    }
+
+    protected override void OnUpdateFrame(FrameEventArgs args)
+    {
+        base.OnUpdateFrame(args);
+
+        while (_pendingUiActions.TryDequeue(out var action))
+        {
+            action();
+        }
+
+        if (WindowState == WindowState.Minimized)
+        {
+            if (_settings.SystemTray.MinimizeToTray && OperatingSystem.IsWindows() && !_hiddenToTray)
+            {
+                HideToTray(showBalloon: true);
+            }
+            Thread.Sleep(25);
+            return;
+        }
+
+        if (_hiddenToTray || !IsVisible)
+        {
+            Thread.Sleep(25);
+            return;
+        }
+
+        _frameDelta = Math.Clamp((float)_timer.StepSeconds(), 0.0001f, 0.1f);
+        float instantMs = MathF.Max(0.1f, (float)args.Time * 1000f);
+        float instantFps = 1000f / instantMs;
+        _smoothedFrameMs = _smoothedFrameMs * 0.90f + instantMs * 0.10f;
+        _smoothedFps = _smoothedFps * 0.90f + instantFps * 0.10f;
+
+        SyncTrayState(force: false);
+
+        if (_activeNav == NavSection.Play && _playPhase == PlayPhase.Playing)
+        {
+            var rawState = _rawInput.ConsumeDetailedFrameState();
+            double dx = rawState.DeltaX;
+            double dy = rawState.DeltaY;
+
+            if (!_rawInput.IsRegistered)
+            {
+                var pos = MouseState.Position;
+                if (_hasLastMouse)
+                {
+                    dx = pos.X - _lastMousePos.X;
+                    dy = pos.Y - _lastMousePos.Y;
+                }
+                _lastMousePos = pos;
+                _hasLastMouse = true;
+            }
+
+            (bool adsDown, bool adsJustPressed) = ReadAdsButtonState(rawState);
+            _adsState = _adsController.Update(_frameDelta, _settings.Ads, adsDown, adsJustPressed);
+
+            double effectiveSens = _settings.Sensitivity * _adsState.EffectiveSensitivityMultiplier;
+            double yawDelta = MouseSensitivityConverter.DeltaToRadians((int)dx, effectiveSens);
+            double pitchDelta = -MouseSensitivityConverter.DeltaToRadians((int)dy, effectiveSens);
+            bool firePressed = rawState.LeftJustPressed || (!_rawInput.IsRegistered && MouseState.IsButtonPressed(MouseButton.Left));
+            bool fireHeld = rawState.LeftDown || MouseState.IsButtonDown(MouseButton.Left);
+
+            _engine.Update(_frameDelta, yawDelta, pitchDelta, firePressed, fireHeld);
+        }
+        else
+        {
+            _adsState = _adsController.Update(_frameDelta, _settings.Ads with { Enabled = false }, inputDown: false, inputJustPressed: false);
+            _engine.Update(_frameDelta, 0, 0, firePressed: false, fireHeld: false);
+        }
+    }
+
+    protected override void OnRenderFrame(FrameEventArgs args)
+    {
+        base.OnRenderFrame(args);
+        if (_hiddenToTray || !IsVisible || WindowState == WindowState.Minimized)
+            return;
+
+        int viewW = Math.Max(1, ClientSize.X);
+        int viewH = Math.Max(1, ClientSize.Y);
+        GL.Viewport(0, 0, viewW, viewH);
+        GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
+
+        bool allowImGuiMouse = _activeNav != NavSection.Play || _playPhase != PlayPhase.Playing;
+        _imgui?.Update(this, _frameDelta, allowImGuiMouse);
+
+        if (_imgui is not null)
+        {
+            if (_activeNav == NavSection.Play)
+            {
+                float effectiveFov = AdsController.ComputeEffectiveFov(_settings.Fov, _adsState);
+                _arenaRenderer?.Render(_engine, viewW, viewH, effectiveFov, _settings.GraphicsQuality, _settings.AccentPreset);
+                PlayView.RenderHudAndModals(
+                    _imgui,
+                    _engine,
+                    _settings,
+                    _selectedScenario,
+                    _playPhase,
+                    _adsState,
+                    effectiveFov,
+                    _smoothedFps,
+                    _smoothedFrameMs,
+                    viewW,
+                    viewH,
+                    isMaximized: WindowState == WindowState.Maximized,
+                    onStartDrill: StartPlaySession,
+                    onResume: ResumePlaySession,
+                    onPause: PausePlaySession,
+                    onRestart: StartPlaySession,
+                    onFinishAndSave: FinishAndSavePlaySession,
+                    onExitToTraining: ExitPlayToTraining,
+                    onMinimizeWindow: HandleMinimizeButtonClicked,
+                    onToggleMaximizeWindow: ToggleMaximizeWindow,
+                    onCloseWindow: HandleCloseButtonClicked);
+            }
+            else
+            {
+                RenderDesktopShell(viewW, viewH);
+            }
+
+            _imgui.Render();
+        }
+
+        SwapBuffers();
+    }
+
+    private (bool Down, bool JustPressed) ReadAdsButtonState(RawInputManager.DetailedMouseState raw)
+    {
+        if (!_settings.Ads.Enabled)
+            return (false, false);
+
+        return _settings.Ads.ActivationButton switch
+        {
+            AdsActivationButton.RightMouseButton => (
+                raw.RightDown || MouseState.IsButtonDown(MouseButton.Right),
+                raw.RightJustPressed || (!_rawInput.IsRegistered && MouseState.IsButtonPressed(MouseButton.Right))),
+            AdsActivationButton.MouseSideButton1 => (
+                raw.XButton1Down || MouseState.IsButtonDown(MouseButton.Button4),
+                raw.XButton1JustPressed || (!_rawInput.IsRegistered && MouseState.IsButtonPressed(MouseButton.Button4))),
+            AdsActivationButton.MouseSideButton2 => (
+                raw.XButton2Down || MouseState.IsButtonDown(MouseButton.Button5),
+                raw.XButton2JustPressed || (!_rawInput.IsRegistered && MouseState.IsButtonPressed(MouseButton.Button5))),
+            AdsActivationButton.LeftShift => (
+                KeyboardState.IsKeyDown(Keys.LeftShift),
+                KeyboardState.IsKeyPressed(Keys.LeftShift)),
+            _ => (false, false)
+        };
+    }
+
+    private void RenderDesktopShell(int viewW, int viewH)
+    {
+        var ovUi = _overlayCoordinator.GetUiSnapshot();
+        bool overlayActive = ovUi.Config.OverlayEnabled && !ovUi.HotkeyPaused;
+
+        ImGui.SetNextWindowPos(NumVec2.Zero, ImGuiCond.Always);
+        ImGui.SetNextWindowSize(new NumVec2(viewW, viewH), ImGuiCond.Always);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, NumVec2.Zero);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 0f);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 0f);
+
+        const ImGuiWindowFlags shellFlags =
+            ImGuiWindowFlags.NoTitleBar |
+            ImGuiWindowFlags.NoResize |
+            ImGuiWindowFlags.NoMove |
+            ImGuiWindowFlags.NoCollapse |
+            ImGuiWindowFlags.NoBringToFrontOnFocus |
+            ImGuiWindowFlags.NoScrollbar |
+            ImGuiWindowFlags.NoSavedSettings;
+
+        bool shellOpen = ImGui.Begin("##orbaim_shell", shellFlags);
+        ImGui.PopStyleVar(3);
+
+        if (shellOpen)
+        {
+            const float sidebarW = 248f;
+            float contentW = MathF.Max(400f, viewW - sidebarW);
+
+            // 1. Left Navigation Sidebar
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new NumVec2(16f, 16f));
+            ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgSidebar);
+            if (ImGui.BeginChild("##sidebar", new NumVec2(sidebarW, viewH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+            {
+                var p0 = ImGui.GetWindowPos();
+                var emblemCenter = new NumVec2(p0.X + 34f, p0.Y + 34f);
+                ThemePalette.DrawBrandEmblem(ImGui.GetWindowDrawList(), emblemCenter, 15f, _settings.AccentPreset);
+
+                ImGui.SetCursorPos(new NumVec2(58f, 14f));
+                ImGui.BeginGroup();
+                ImGui.PushFont(_imgui!.DisplayFont);
+                ImGui.TextUnformatted("ORBAIM");
+                ImGui.PopFont();
+                ImGui.TextColored(ThemePalette.TextSecondary, "Esports Aim & Overlay");
+                ImGui.EndGroup();
+
+                ImGui.Dummy(new NumVec2(0, 8f));
+                ImGui.Separator();
+                ImGui.Spacing();
+
+                ImGui.TextColored(ThemePalette.TextMuted, "TRAINING");
+                RenderSidebarButton("Home", NavSection.Home);
+                RenderSidebarButton("Play Arena", NavSection.Play);
+                RenderSidebarButton("Scenarios", NavSection.Training);
+
+                ImGui.Spacing();
+                ImGui.TextColored(ThemePalette.TextMuted, "TOOLS & ANALYTICS");
+                RenderSidebarButton("Crosshair Overlay", NavSection.CrosshairOverlay);
+                RenderSidebarButton("Configuration Lab", NavSection.ConfigLab);
+                RenderSidebarButton("Statistics", NavSection.Statistics);
+                RenderSidebarButton("Leaderboards", NavSection.Leaderboards);
+
+                ImGui.Spacing();
+                ImGui.TextColored(ThemePalette.TextMuted, "SYSTEM");
+                RenderSidebarButton("Settings", NavSection.Settings);
+
+                // Bottom Active Profile Summary Card
+                float footerY = MathF.Max(ImGui.GetCursorPosY() + 18f, viewH - 134f);
+                ImGui.SetCursorPosY(footerY);
+                ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new NumVec2(14f, 11f));
+                ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
+                if (ImGui.BeginChild("##sidebar_status", new NumVec2(sidebarW - 32f, 114f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+                {
+                    ThemePalette.DrawTopAccentStripe(ImGui.GetWindowDrawList(), ImGui.GetWindowPos(), sidebarW - 32f,
+                        overlayActive ? ThemePalette.Emerald : ThemePalette.AccentPrimary(_settings.AccentPreset), 2f);
+
+                    ImGui.TextColored(ThemePalette.TextMuted, "ACTIVE LOADOUT");
+                    ImGui.TextUnformatted(_selectedScenario.Name);
+                    ImGui.PushFont(_imgui.MonoFont);
+                    ImGui.TextColored(ThemePalette.TextSecondary,
+                        string.Format(CultureInfo.InvariantCulture, "FOV {0:F0}° · Sens {1:F2}", _settings.Fov, _settings.Sensitivity));
+                    ImGui.TextColored(
+                        overlayActive ? ThemePalette.Emerald : ThemePalette.TextMuted,
+                        overlayActive ? "Overlay: Active · Tray Ready" : "Overlay: Off · Tray Ready");
+                    ImGui.PopFont();
+                }
+                ImGui.EndChild();
+                ImGui.PopStyleColor();
+                ImGui.PopStyleVar();
+            }
+            ImGui.EndChild();
+            ImGui.PopStyleColor();
+            ImGui.PopStyleVar();
+
+            ImGui.SameLine(sidebarW, 0f);
+
+            // 2. Right Workspace Column (Top Bar + Active View)
+            ImGui.BeginGroup();
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new NumVec2(22f, 12f));
+            ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgSidebar);
+            if (ImGui.BeginChild("##topbar", new NumVec2(contentW, 58f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+            {
+                ImGui.SetCursorPosY(19f);
+                ImGui.TextColored(ThemePalette.TextMuted, "ORBAIM  /  ");
+                ImGui.SameLine(0, 0);
+                ImGui.TextUnformatted(GetNavTitle(_activeNav));
+
+                string playCta = $"Play {_selectedScenario.Name}";
+                float playBtnW = MathF.Max(150f, ImGui.CalcTextSize(playCta).X + 28f);
+                const float winCtrlsW = 34f * 3f + 12f;
+                float rightBlockX = MathF.Max(280f, contentW - playBtnW - winCtrlsW - 36f);
+
+                ImGui.SameLine(rightBlockX);
+                ImGui.SetCursorPosY(12f);
+                if (ThemePalette.PrimaryButton(playCta, _settings.AccentPreset, new NumVec2(playBtnW, 34f)))
+                {
+                    EnterPlayReady(_selectedScenario);
+                }
+
+                ImGui.SameLine(0, 14f);
+                ImGui.SetCursorPosY(15f);
+                ThemePalette.DrawWindowControlButtons(
+                    isMaximized: WindowState == WindowState.Maximized,
+                    onMinimize: HandleMinimizeButtonClicked,
+                    onToggleMaximize: ToggleMaximizeWindow,
+                    onClose: HandleCloseButtonClicked);
+
+                HandleTopBarWindowDrag();
+            }
+            ImGui.EndChild();
+            ImGui.PopStyleColor();
+            ImGui.PopStyleVar();
+
+            float bodyH = MathF.Max(200f, viewH - 58f);
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new NumVec2(24f, 20f));
+            if (ImGui.BeginChild("##main_content", new NumVec2(contentW, bodyH), ImGuiChildFlags.None))
+            {
+                switch (_activeNav)
+                {
+                    case NavSection.Home:
+                        HomeView.Render(
+                            _imgui!,
+                            _settings.AccentPreset,
+                            _settings,
+                            _sessions,
+                            _profiles,
+                            overlayActive,
+                            onNavigate: NavigateTo,
+                            onLaunchScenario: EnterPlayReady);
+                        break;
+
+                    case NavSection.Training:
+                        _trainingView.Render(
+                            _imgui!,
+                            _settings.AccentPreset,
+                            ref _selectedScenario,
+                            _scenarioBests,
+                            onLaunchScenario: EnterPlayReady);
+                        break;
+
+                    case NavSection.CrosshairOverlay:
+                        _crosshairOverlayView.Render(
+                            _imgui!,
+                            _frameDelta,
+                            _settings.AccentPreset,
+                            _hwnd,
+                            _settings,
+                            _overlayCoordinator,
+                            onStudioCrosshairChanged: ch =>
+                            {
+                                _settings = _settings with { Crosshair = ch };
+                                _settingsView.SyncFromSaved(_settings);
+                                _overlayCoordinator.NotifyStudioCrosshairChanged(ch);
+                                _db.SaveSettings(_settings);
+                            },
+                            onNavigate: NavigateTo);
+                        break;
+
+                    case NavSection.ConfigLab:
+                        _configLabView.Render(
+                            _imgui!,
+                            _settings.AccentPreset,
+                            _hwnd,
+                            _db,
+                            _profiles,
+                            onProfilesChanged: RefreshCachedData);
+                        break;
+
+                    case NavSection.Statistics:
+                        _statisticsView.Render(
+                            _imgui!,
+                            _settings.AccentPreset,
+                            _sessions,
+                            onLaunchDefault: EnterPlayReady);
+                        break;
+
+                    case NavSection.Leaderboards:
+                        _leaderboardsView.Render(
+                            _imgui!,
+                            _settings.AccentPreset,
+                            _topRuns,
+                            _scenarioBests);
+                        break;
+
+                    case NavSection.Settings:
+                        _settingsView.Render(
+                            _imgui!,
+                            _frameDelta,
+                            onSaveSettings: next => ApplySettings(next, applyWindowGeometry: true, persist: true),
+                            onLiveCrosshairChanged: ch =>
+                            {
+                                _settings = _settings with { Crosshair = ch };
+                                _overlayCoordinator.NotifyStudioCrosshairChanged(ch);
+                            },
+                            presets: ovUi.Presets,
+                            onSavePreset: preset => _overlayCoordinator.SavePreset(preset),
+                            onOpenOverlayTab: () => NavigateTo(NavSection.CrosshairOverlay));
+                        break;
+                }
+            }
+            ImGui.EndChild();
+            ImGui.PopStyleVar();
+            ImGui.EndGroup();
+        }
+        ImGui.End();
+    }
+
+    private void RenderSidebarButton(string label, NavSection section)
+    {
+        bool active = _activeNav == section;
+        const float btnW = 216f;
+        const float btnH = 35f;
+
+        var cursor = ImGui.GetCursorScreenPos();
+        if (ImGui.InvisibleButton($"##nav_{section}", new NumVec2(btnW, btnH)))
+            NavigateTo(section);
+
+        bool hovered = ImGui.IsItemHovered();
+        var dl = ImGui.GetWindowDrawList();
+        var accent = ThemePalette.AccentPrimary(_settings.AccentPreset);
+        var softAccent = ThemePalette.AccentSoft(_settings.AccentPreset);
+
+        var rMin = cursor;
+        var rMax = new NumVec2(cursor.X + btnW, cursor.Y + btnH);
+
+        if (active)
+        {
+            dl.AddRectFilled(rMin, rMax, ImGui.GetColorU32(new NumVec4(accent.X, accent.Y, accent.Z, 0.20f)), 5f);
+            dl.AddRect(rMin, rMax, ImGui.GetColorU32(new NumVec4(accent.X, accent.Y, accent.Z, 0.55f)), 5f);
+            dl.AddRectFilled(
+                new NumVec2(rMin.X + 2f, rMin.Y + 6f),
+                new NumVec2(rMin.X + 5f, rMax.Y - 6f),
+                ImGui.GetColorU32(softAccent),
+                1.5f);
+        }
+        else if (hovered)
+        {
+            dl.AddRectFilled(rMin, rMax, ImGui.GetColorU32(ThemePalette.BgElevated), 5f);
+            dl.AddRect(rMin, rMax, ImGui.GetColorU32(ThemePalette.BorderSubtle), 5f);
+        }
+
+        uint iconCol = ImGui.GetColorU32(active ? softAccent : hovered ? ThemePalette.TextPrimary : ThemePalette.TextSecondary);
+        uint textCol = ImGui.GetColorU32(active || hovered ? ThemePalette.TextPrimary : ThemePalette.TextSecondary);
+
+        ThemePalette.DrawNavIcon(dl, new NumVec2(rMin.X + 20f, rMin.Y + btnH * 0.5f), 6.8f, section, iconCol);
+        float textY = rMin.Y + (btnH - ImGui.GetFontSize()) * 0.5f;
+        dl.AddText(new NumVec2(rMin.X + 38f, textY), textCol, label);
+    }
+
+    private void HandleTopBarWindowDrag()
+    {
+        if (WindowState == WindowState.Fullscreen)
+        {
+            _isDraggingTitleBar = false;
+            return;
+        }
+
+        if (ImGui.IsWindowHovered() && !ImGui.IsAnyItemHovered() && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+        {
+            _isDraggingTitleBar = true;
+            _dragStartMouse = MouseState.Position;
+        }
+
+        if (_isDraggingTitleBar)
+        {
+            if (ImGui.IsMouseDown(ImGuiMouseButton.Left))
+            {
+                var delta = MouseState.Position - _dragStartMouse;
+                if (MathF.Abs(delta.X) > 0.5f || MathF.Abs(delta.Y) > 0.5f)
+                {
+                    if (WindowState == WindowState.Maximized)
+                        WindowState = WindowState.Normal;
+                    Location = new OpenTK.Mathematics.Vector2i(
+                        Location.X + (int)delta.X,
+                        Location.Y + (int)delta.Y);
+                }
+            }
+            else
+            {
+                _isDraggingTitleBar = false;
+            }
+        }
+    }
+
+    private void HandleMinimizeButtonClicked()
+    {
+        if (_settings.SystemTray.MinimizeToTray && OperatingSystem.IsWindows())
+            HideToTray(showBalloon: true);
+        else
+            WindowState = WindowState.Minimized;
+    }
+
+    private void HandleCloseButtonClicked()
+    {
+        Close();
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (!_forceExit && _settings.SystemTray.CloseBehavior == CloseButtonBehavior.MinimizeToTray && OperatingSystem.IsWindows())
+        {
+            e.Cancel = true;
+            HideToTray(showBalloon: true);
+            return;
+        }
+        base.OnClosing(e);
+    }
+
+    private void HideToTray(bool showBalloon)
+    {
+        if (_hiddenToTray)
+            return;
+
+        if (_activeNav == NavSection.Play && _playPhase == PlayPhase.Playing)
+            PausePlaySession();
+
+        _wasMaximizedBeforeTray = WindowState == WindowState.Maximized;
+        if (WindowState == WindowState.Normal && ClientSize.X >= 600 && ClientSize.Y >= 400)
+        {
+            _savedLocation = Location;
+            _savedSize = ClientSize;
+        }
+
+        _hiddenToTray = true;
+        IsVisible = false;
+        if (OperatingSystem.IsWindows() && _hwnd != IntPtr.Zero)
+            ShowWindow(_hwnd, SW_HIDE);
+
+        SyncTrayState(force: true);
+
+        if (showBalloon && !_trayBalloonShownOnce)
+        {
+            _trayBalloonShownOnce = true;
+            _trayService.ShowBalloon(
+                "ORBAIM is running in the background",
+                "Click the tray icon to restore ORBAIM or right-click to toggle the Crosshair Overlay.");
+        }
+    }
+
+    private void RestoreFromTray()
+    {
+        if (!_hiddenToTray && IsVisible && WindowState != WindowState.Minimized)
+        {
+            if (OperatingSystem.IsWindows() && _hwnd != IntPtr.Zero)
+            {
+                ShowWindow(_hwnd, SW_RESTORE);
+                BringWindowToTop(_hwnd);
+                SetForegroundWindow(_hwnd);
+            }
+            return;
+        }
+
+        _hiddenToTray = false;
+        IsVisible = true;
+        WindowState = _wasMaximizedBeforeTray ? WindowState.Maximized : WindowState.Normal;
+        if (!_wasMaximizedBeforeTray && _savedSize.X >= 600 && _savedSize.Y >= 400)
+        {
+            ClientSize = _savedSize;
+            Location = _savedLocation;
+        }
+
+        if (OperatingSystem.IsWindows() && _hwnd != IntPtr.Zero)
+        {
+            ShowWindow(_hwnd, _wasMaximizedBeforeTray ? SW_SHOWMAXIMIZED : SW_RESTORE);
+            BringWindowToTop(_hwnd);
+            SetForegroundWindow(_hwnd);
+            _iconHelper.ApplyToWin32Window(_hwnd);
+        }
+
+        SyncTrayState(force: true);
+    }
+
+    private void ToggleTrayVisibility()
+    {
+        if (_hiddenToTray || !IsVisible || WindowState == WindowState.Minimized)
+            RestoreFromTray();
+        else
+            HideToTray(showBalloon: false);
+    }
+
+    private void ToggleOverlayFromTray()
+    {
+        _overlayCoordinator.ToggleOverlayFromHotkey();
+        SyncTrayState(force: true);
+    }
+
+    private void ForceExitApplication()
+    {
+        _forceExit = true;
+        Close();
+    }
+
+    private void SyncTrayState(bool force)
+    {
+        var ovUi = _overlayCoordinator.GetUiSnapshot();
+        bool overlayEnabled = ovUi.Config.OverlayEnabled && !ovUi.HotkeyPaused;
+        bool visible = !_hiddenToTray && IsVisible;
+        if (force || overlayEnabled != _lastTrayOverlayEnabled || visible != _lastTrayWindowVisible)
+        {
+            _lastTrayOverlayEnabled = overlayEnabled;
+            _lastTrayWindowVisible = visible;
+            _trayService.UpdateState(visible, overlayEnabled);
+        }
+    }
+
+    private void ToggleMaximizeWindow()
+    {
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+    }
+
+    private void NavigateTo(NavSection section)
+    {
+        if (section == NavSection.Play)
+        {
+            EnterPlayReady(_selectedScenario);
+            return;
+        }
+
+        _activeNav = section;
+        _adsController.Reset();
+        _adsState = default;
+        _overlayCoordinator.SetPlayArenaActive(false);
+        SetPlayInputCapture(false);
+        if (section == NavSection.Settings)
+            _settingsView.SyncFromSaved(_settings);
+    }
+
+    private void EnterPlayReady(ScenarioConfig scenario)
+    {
+        _selectedScenario = scenario;
+        _activeNav = NavSection.Play;
+        _playPhase = PlayPhase.Ready;
+        _adsController.Reset();
+        _adsState = default;
+        _overlayCoordinator.SetPlayArenaActive(true);
+        _engine.PreparePreview(_selectedScenario);
+        SetPlayInputCapture(false);
+    }
+
+    private void StartPlaySession()
+    {
+        _activeNav = NavSection.Play;
+        _playPhase = PlayPhase.Playing;
+        _adsController.Reset();
+        _adsState = default;
+        _engine.Start(_selectedScenario);
+        _hasLastMouse = false;
+        SetPlayInputCapture(true);
+    }
+
+    private void PausePlaySession()
+    {
+        if (_playPhase != PlayPhase.Playing) return;
+        _engine.SetPaused(true);
+        _playPhase = PlayPhase.Paused;
+        _adsController.Reset();
+        _adsState = default;
+        SetPlayInputCapture(false);
+    }
+
+    private void ResumePlaySession()
+    {
+        if (_playPhase != PlayPhase.Paused) return;
+        _engine.SetPaused(false);
+        _playPhase = PlayPhase.Playing;
+        _adsController.Reset();
+        _adsState = default;
+        _hasLastMouse = false;
+        SetPlayInputCapture(true);
+    }
+
+    private void FinishAndSavePlaySession()
+    {
+        if (_playPhase is PlayPhase.Playing or PlayPhase.Paused)
+        {
+            _adsController.Reset();
+            _adsState = default;
+            _engine.FinishEarly();
+        }
+    }
+
+    private void ExitPlayToTraining()
+    {
+        _activeNav = NavSection.Training;
+        _playPhase = PlayPhase.Ready;
+        _adsController.Reset();
+        _adsState = default;
+        _overlayCoordinator.SetPlayArenaActive(false);
+        SetPlayInputCapture(false);
+    }
+
+    private void HandleSessionCompleted()
+    {
+        _sound.PlayComplete();
+        _db.SaveSession(_engine.Metrics, _selectedScenario.Difficulty);
+        RefreshCachedData();
+        _playPhase = PlayPhase.Results;
+        _adsController.Reset();
+        _adsState = default;
+        SetPlayInputCapture(false);
+    }
+
+    private void SetPlayInputCapture(bool captured)
+    {
+        CursorState = captured ? CursorState.Grabbed : CursorState.Normal;
+        _rawInput.SetCaptureEnabled(captured);
+    }
+
+    private void RefreshCachedData()
+    {
+        _sessions = _db.GetSessions(limit: 200);
+        _topRuns = _db.GetTopRuns(limit: 50);
+        _scenarioBests = _db.GetScenarioBests();
+        _profiles = _db.GetSavedProfiles();
+    }
+
+    private void TryApplyRuntimeWindowIcon()
+    {
+        var icon = _iconHelper.LoadWindowIcon();
+        if (icon is not null)
+            Icon = icon;
+    }
+
+    private void ApplySettings(UserSettings next, bool applyWindowGeometry, bool persist = false)
+    {
+        _settings = next;
+        _sound.SetVolume(next.MasterVolume);
+        ThemePalette.ApplyStyle(next.AccentPreset);
+        _overlayCoordinator.NotifyStudioCrosshairChanged(next.Crosshair);
+
+        VSync = next.VSync ? VSyncMode.On : VSyncMode.Off;
+        UpdateFrequency = next.VSync ? 0.0 : (next.FpsLimit > 0 ? next.FpsLimit : 0.0);
+
+        if (applyWindowGeometry && !_hiddenToTray)
+        {
+            (int targetW, int targetH) = ParseResolution(next.Resolution);
+            if (string.Equals(next.DisplayMode, "Fullscreen", StringComparison.OrdinalIgnoreCase))
+            {
+                WindowBorder = WindowBorder.Hidden;
+                WindowState = WindowState.Fullscreen;
+            }
+            else if (string.Equals(next.DisplayMode, "Borderless Windowed", StringComparison.OrdinalIgnoreCase))
+            {
+                WindowState = WindowState.Normal;
+                WindowBorder = WindowBorder.Hidden;
+                var monitor = Monitors.GetPrimaryMonitor();
+                if (monitor is not null)
+                {
+                    Location = new OpenTK.Mathematics.Vector2i(0, 0);
+                    ClientSize = new OpenTK.Mathematics.Vector2i(monitor.HorizontalResolution, monitor.VerticalResolution);
+                }
+            }
+            else
+            {
+                WindowState = WindowState.Normal;
+                WindowBorder = WindowBorder.Resizable;
+                var monitor = Monitors.GetPrimaryMonitor();
+                int maxW = monitor?.HorizontalResolution ?? 1920;
+                int maxH = monitor?.VerticalResolution ?? 1080;
+                int w = Math.Clamp(targetW, 1280, maxW);
+                int h = Math.Clamp(targetH, 720, maxH);
+                ClientSize = new OpenTK.Mathematics.Vector2i(w, h);
+                if (monitor is not null)
+                {
+                    Location = new OpenTK.Mathematics.Vector2i(
+                        Math.Max(0, (maxW - w) / 2),
+                        Math.Max(0, (maxH - h) / 2));
+                }
+            }
+
+            _iconHelper.ApplyToWin32Window(_hwnd);
+        }
+
+        if (persist)
+            _db.SaveSettings(next);
+    }
+
+    private static (int W, int H) ParseResolution(string resolution)
+    {
+        string[] parts = resolution.Split('x', 'X');
+        if (parts.Length == 2 &&
+            int.TryParse(parts[0], out int w) &&
+            int.TryParse(parts[1], out int h))
+        {
+            return (w, h);
+        }
+        return (1440, 900);
+    }
+
+    private static string GetNavTitle(NavSection section) => section switch
+    {
+        NavSection.Home => "Home",
+        NavSection.Play => "Play Arena",
+        NavSection.Training => "Training Scenarios",
+        NavSection.CrosshairOverlay => "Crosshair Overlay",
+        NavSection.ConfigLab => "Configuration Lab",
+        NavSection.Statistics => "Statistics & Performance",
+        NavSection.Leaderboards => "Leaderboards",
+        NavSection.Settings => "Settings",
+        _ => "ORBAIM"
+    };
+
+    protected override void OnKeyDown(KeyboardKeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        _imgui?.KeyEvent(e.Key, isDown: true);
+
+        if (_activeNav == NavSection.Play)
+        {
+            if (e.Key is Keys.Escape or Keys.P)
+            {
+                if (_playPhase == PlayPhase.Playing) PausePlaySession();
+                else if (_playPhase == PlayPhase.Paused) ResumePlaySession();
+            }
+            else if (e.Key == Keys.R && _playPhase is PlayPhase.Playing or PlayPhase.Paused or PlayPhase.Results)
+            {
+                StartPlaySession();
+            }
+            else if ((e.Key is Keys.Space or Keys.Enter or Keys.KeyPadEnter) && _playPhase == PlayPhase.Ready)
+            {
+                StartPlaySession();
+            }
+        }
+    }
+
+    protected override void OnKeyUp(KeyboardKeyEventArgs e)
+    {
+        base.OnKeyUp(e);
+        _imgui?.KeyEvent(e.Key, isDown: false);
+    }
+
+    protected override void OnTextInput(TextInputEventArgs e)
+    {
+        base.OnTextInput(e);
+        _imgui?.PressChar((char)e.Unicode);
+    }
+
+    protected override void OnMouseWheel(MouseWheelEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        _imgui?.MouseScroll(e.Offset);
+    }
+
+    protected override void OnFileDrop(FileDropEventArgs e)
+    {
+        base.OnFileDrop(e);
+        if (e.FileNames.Length > 0)
+        {
+            _configLabView.StageFileFromPath(e.FileNames[0], switchToLab: true);
+            NavigateTo(NavSection.ConfigLab);
+        }
+    }
+
+    protected override void OnResize(ResizeEventArgs e)
+    {
+        base.OnResize(e);
+        GL.Viewport(0, 0, Math.Max(1, e.Width), Math.Max(1, e.Height));
+        _imgui?.WindowResized(Math.Max(1, e.Width), Math.Max(1, e.Height));
+    }
+
+    protected override void OnUnload()
+    {
+        _trayService.Dispose();
+        _overlayCoordinator.Dispose();
+        _rawInput.Dispose();
+        _sound.Dispose();
+        _arenaRenderer?.Dispose();
+        _imgui?.Dispose();
+        _iconHelper.Dispose();
+        base.OnUnload();
+    }
+}
