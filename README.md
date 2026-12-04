@@ -83,14 +83,23 @@ Outputs:
 
 ### 3. Publish an Automated GitHub Release
 
-Push a semantic version tag matching `v*.*.*`:
+Run the helper script from your Windows repository root (or tag/push manually):
 
 ```powershell
+powershell -ExecutionPolicy Bypass -File .\Publish-Release.ps1
+```
+
+Or push a semantic version tag directly:
+
+```powershell
+git add -A
+git commit -m "Publish ORBAIM v1.0.0"
+git push origin main
 git tag v1.0.0
 git push origin v1.0.0
 ```
 
-The `.github/workflows/release.yml` workflow builds on `windows-latest`, runs the `ORBAIM.Tests` xUnit suite, compiles `Installer\ORBAIM.iss`, computes `SHA256SUMS.txt`, and publishes both assets to [GitHub Releases](https://github.com/fanswarecommunity-jpg/ORBAIM/releases).
+The `.github/workflows/release.yml` workflow builds on `windows-latest`, runs the `ORBAIM.Tests` xUnit suite, compiles `Installer\ORBAIM.iss`, computes `SHA256SUMS.txt`, and publishes both assets to [GitHub Releases](https://github.com/fanswarecommunity-jpg/ORBAIM/releases). You can also trigger it manually via **Actions → Build & Publish ORBAIM Windows Release → Run workflow**.
 
 ### 4. GitHub Pages Website (`main` / `docs`)
 

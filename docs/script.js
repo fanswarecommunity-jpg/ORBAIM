@@ -158,7 +158,9 @@
       });
 
       if (!response.ok) {
-        throw new Error('GitHub API returned HTTP ' + response.status);
+        var apiErr = new Error('GitHub API returned HTTP ' + response.status);
+        apiErr.status = response.status;
+        throw apiErr;
       }
 
       var release = await response.json();
@@ -215,8 +217,14 @@
       } else {
         if (els.manifestSha256) els.manifestSha256.textContent = 'Not attached to release';
       }
-    } catch (_) {
-      setStatus('Live release metadata unavailable — use GitHub Releases', 'warn');
+    } catch (err) {
+      if (err && err.status === 404) {
+        setStatus('No release published yet — push tag v1.0.0 to build', 'warn');
+      } else if (err && err.status === 403) {
+        setStatus('GitHub API rate limit reached — download via GitHub Releases', 'warn');
+      } else {
+        setStatus('Live release metadata unavailable — use GitHub Releases', 'warn');
+      }
       if (els.heroSize) els.heroSize.textContent = 'Windows x64';
       enableDownloadButton(els.directDownloadBtn, els.directDownloadLabel, releasesPageUrl, 'View Releases on GitHub');
       if (els.releaseNotesBtn) {

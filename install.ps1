@@ -130,11 +130,8 @@ function Invoke-SafeDownload {
     Invoke-WebRequest @params
 }
 
-function Parse-ExpectedSha256 {
-    param(
-        [string]$ChecksumsContent,
-        [string]$FileName
-    )
+function Parse-InstallerEntryFromSums {
+    param([string]$ChecksumsContent)
 
     $lines = $ChecksumsContent -split "`r?`n"
     foreach ($line in $lines) {
@@ -143,13 +140,62 @@ function Parse-ExpectedSha256 {
         if ($trimmed -match '^([a-fA-F0-9]{64})\s+\*?(.+)$') {
             $hash = $Matches[1].ToLowerInvariant()
             $target = $Matches[2].Trim()
-            if ([System.IO.Path]::GetFileName($target) -eq $FileName) {
-                return $hash
+            $fileName = [System.IO.Path]::GetFileName($target)
+            if ($fileName -match '^ORBAIM-Setup-v.+\.exe$') {
+                return [pscustomobject]@{
+                    FileName = $fileName
+                    Sha256   = $hash
+                }
             }
         }
     }
 
     return $null
+}
+
+function Resolve-LatestReleaseTag {
+    param([string]$RepoSlug)
+
+    $latestUrl = "https://github.com/$RepoSlug/releases/latest"
+    Assert-HttpsUrl -Url $latestUrl
+
+    $request = [System.Net.HttpWebRequest]::Create($latestUrl)
+    $request.Method = 'HEAD'
+    $request.AllowAutoRedirect = $false
+    $request.UserAgent = 'ORBAIM-PowerShell-Installer/1.0'
+
+    $response = $null
+    try {
+        $response = $request.GetResponse()
+        $location = $response.Headers['Location']
+    }
+    catch [System.Net.WebException] {
+        if ($_.Exception.Response) {
+            $response = $_.Exception.Response
+            $statusCode = [int]$response.StatusCode
+            if ($statusCode -in @(301, 302, 303, 307, 308)) {
+                $location = $response.Headers['Location']
+            }
+            elseif ($statusCode -eq 404) {
+                throw "GitHub repository '$RepoSlug' was not found (HTTP 404)."
+            }
+            else {
+                throw "Failed to check latest release at $latestUrl (HTTP $statusCode)."
+            }
+        }
+        else {
+            throw "Network error checking latest release at $latestUrl`: $($_.Exception.Message)"
+        }
+    }
+    finally {
+        if ($response) { $response.Close() }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($location) -and $location -match '/releases/tag/([^/?#]+)$') {
+        return $Matches[1]
+    }
+
+    throw "No published GitHub Release was found yet at https://github.com/$RepoSlug/releases. Publish release v1.0.0 first (via GitHub Actions or 'git tag v1.0.0 && git push origin v1.0.0')."
 }
 
 $TempDir = $null
@@ -173,75 +219,55 @@ try {
 
     $Headers = @{
         'User-Agent' = 'ORBAIM-PowerShell-Installer/1.0'
-        'Accept'     = 'application/vnd.github+json'
     }
 
-    $ApiUrl = if ([string]::IsNullOrWhiteSpace($Version) -or $Version -eq 'latest') {
-        "https://api.github.com/repos/$ResolvedRepo/releases/latest"
+    Write-OrbaimStep "Checking GitHub Releases for $ResolvedRepo ($Version)"
+    $ResolvedTag = if ([string]::IsNullOrWhiteSpace($Version) -or $Version -eq 'latest') {
+        Resolve-LatestReleaseTag -RepoSlug $ResolvedRepo
     }
     else {
-        $NormalizedTag = if ($Version.StartsWith('v')) { $Version } else { "v$Version" }
-        "https://api.github.com/repos/$ResolvedRepo/releases/tags/$NormalizedTag"
+        if ($Version.StartsWith('v')) { $Version } else { "v$Version" }
     }
 
-    Assert-HttpsUrl -Url $ApiUrl
-    Write-OrbaimStep "Checking GitHub Releases for $ResolvedRepo ($Version)"
-
-    $Release = $null
-    try {
-        $Release = Invoke-RestMethod -Uri $ApiUrl -Headers $Headers -Method Get
-    }
-    catch {
-        $StatusCode = $null
-        if ($_.Exception.Response -and $_.Exception.Response.StatusCode) {
-            $StatusCode = [int]$_.Exception.Response.StatusCode
-        }
-        if ($StatusCode -eq 404) {
-            throw "No published stable release was found at $ApiUrl. Ensure a release tag (e.g. v1.0.0) has been published."
-        }
-        if ($StatusCode -eq 403) {
-            throw 'GitHub API rate limit reached while querying releases. Try again shortly or download the installer directly from GitHub Releases.'
-        }
-        throw "Failed to fetch ORBAIM release metadata from GitHub ($ApiUrl): $($_.Exception.Message)"
-    }
-
-    if ($Release.draft -or $Release.prerelease) {
-        throw "Release $($Release.tag_name) is marked as draft or prerelease. Aborting."
-    }
-
-    $InstallerAsset = $Release.assets | Where-Object { $_.name -match '^ORBAIM-Setup-v.+\.exe$' } | Select-Object -First 1
-    $ChecksumsAsset = $Release.assets | Where-Object { $_.name -eq 'SHA256SUMS.txt' } | Select-Object -First 1
-
-    if (-not $InstallerAsset) {
-        throw "Release $($Release.tag_name) does not contain an ORBAIM-Setup-v*.exe Windows installer asset."
-    }
-    if (-not $ChecksumsAsset) {
-        throw "Release $($Release.tag_name) is missing SHA256SUMS.txt. Refusing to execute an unverified installer."
-    }
+    $DownloadBase = "https://github.com/$ResolvedRepo/releases/download/$ResolvedTag"
+    $ChecksumsUrl = "$DownloadBase/SHA256SUMS.txt"
+    Assert-HttpsUrl -Url $ChecksumsUrl
 
     $TempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("ORBAIM-Install-" + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $TempDir -Force | Out-Null
 
     $ChecksumsPath = Join-Path $TempDir 'SHA256SUMS.txt'
-    $InstallerPath = Join-Path $TempDir $InstallerAsset.name
 
-    Write-OrbaimStep "Downloading SHA256SUMS.txt for $($Release.tag_name)"
-    Invoke-SafeDownload -Url $ChecksumsAsset.browser_download_url -DestinationPath $ChecksumsPath -Headers $Headers
-
-    $ChecksumsText = Get-Content -Path $ChecksumsPath -Raw -Encoding UTF8
-    $ExpectedHash = Parse-ExpectedSha256 -ChecksumsContent $ChecksumsText -FileName $InstallerAsset.name
-    if ([string]::IsNullOrWhiteSpace($ExpectedHash)) {
-        throw "SHA256SUMS.txt does not contain an entry for $($InstallerAsset.name). Aborting."
+    Write-OrbaimStep "Downloading SHA256SUMS.txt for $ResolvedTag"
+    try {
+        Invoke-SafeDownload -Url $ChecksumsUrl -DestinationPath $ChecksumsPath -Headers $Headers
+    }
+    catch {
+        throw "Release $ResolvedTag is missing SHA256SUMS.txt ($ChecksumsUrl). Refusing to execute an unverified installer."
     }
 
-    $SizeMb = [Math]::Round(([double]$InstallerAsset.size) / 1MB, 2)
-    Write-OrbaimStep "Downloading $($InstallerAsset.name) ($SizeMb MB)"
-    Write-Host "    Source: $($InstallerAsset.browser_download_url)" -ForegroundColor DarkGray
-    Invoke-SafeDownload -Url $InstallerAsset.browser_download_url -DestinationPath $InstallerPath -Headers $Headers
+    $ChecksumsText = Get-Content -Path $ChecksumsPath -Raw -Encoding UTF8
+    $Entry = Parse-InstallerEntryFromSums -ChecksumsContent $ChecksumsText
+    if (-not $Entry) {
+        throw "SHA256SUMS.txt for $ResolvedTag does not contain an ORBAIM-Setup-v*.exe entry. Aborting."
+    }
+
+    $InstallerFileName = $Entry.FileName
+    $ExpectedHash = $Entry.Sha256
+    $InstallerUrl = "$DownloadBase/$InstallerFileName"
+    $InstallerPath = Join-Path $TempDir $InstallerFileName
+
+    Write-OrbaimStep "Downloading $InstallerFileName"
+    Write-Host "    Source: $InstallerUrl" -ForegroundColor DarkGray
+    Invoke-SafeDownload -Url $InstallerUrl -DestinationPath $InstallerPath -Headers $Headers
 
     if (-not (Test-Path $InstallerPath)) {
         throw "Installer download did not create expected file: $InstallerPath"
     }
+
+    $DownloadedInfo = Get-Item $InstallerPath
+    $SizeMb = [Math]::Round(([double]$DownloadedInfo.Length) / 1MB, 2)
+    Write-Host "    Size  : $SizeMb MB" -ForegroundColor Gray
 
     Write-OrbaimStep 'Verifying SHA-256 cryptographic checksum'
     $ActualHash = (Get-FileHash -Path $InstallerPath -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -256,13 +282,13 @@ The downloaded file was deleted and will NOT be executed.
     }
 
     Write-Host "    Verified SHA-256: $ActualHash" -ForegroundColor Green
-    Write-Host "    Version         : $($Release.tag_name)" -ForegroundColor Gray
+    Write-Host "    Version         : $ResolvedTag" -ForegroundColor Gray
 
     Write-OrbaimStep 'Launching ORBAIM Windows Setup'
     $Process = Start-Process -FilePath $InstallerPath -Wait -PassThru
     if ($Process.ExitCode -eq 0) {
         Write-Host ''
-        Write-Host "ORBAIM $($Release.tag_name) setup completed successfully." -ForegroundColor Green
+        Write-Host "ORBAIM $ResolvedTag setup completed successfully." -ForegroundColor Green
     }
     else {
         Write-Host ''
@@ -272,10 +298,10 @@ The downloaded file was deleted and will NOT be executed.
 catch {
     Write-Host ''
     Write-Host "ORBAIM INSTALLATION FAILED: $($_.Exception.Message)" -ForegroundColor Red
-    throw
 }
 finally {
     if ($TempDir -and (Test-Path $TempDir)) {
         Remove-Item -Path $TempDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
+
