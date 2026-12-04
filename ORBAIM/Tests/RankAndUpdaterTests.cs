@@ -1,0 +1,133 @@
+using ORBAIM.Core;
+using ORBAIM.Platform;
+using ORBAIM.Scenarios;
+using ORBAIM.Training;
+using Xunit;
+
+namespace ORBAIM.Tests;
+
+public sealed class RankAndUpdaterTests
+{
+    [Fact]
+    public void ResolveRank_MapsAllDivisionsAndArchnemesisStandingsAccurately()
+    {
+        var unranked = RankCalculator.ResolveRank(1200, matchesPlayed: 0);
+        Assert.Equal(RankTier.NoRank, unranked.Tier);
+        Assert.Equal("No Rank", unranked.DisplayName);
+        Assert.Null(unranked.ArchnemesisStanding);
+
+        var bronze1 = RankCalculator.ResolveRank(250, matchesPlayed: 1);
+        Assert.Equal(RankTier.Bronze1, bronze1.Tier);
+        Assert.Equal("Bronze 1", bronze1.DisplayName);
+
+        var gold2 = RankCalculator.ResolveRank(1250, matchesPlayed: 5);
+        Assert.Equal(RankTier.Gold2, gold2.Tier);
+        Assert.Equal("Gold 2", gold2.DisplayName);
+
+        var onyx3 = RankCalculator.ResolveRank(2240, matchesPlayed: 20);
+        Assert.Equal(RankTier.Onyx3, onyx3.Tier);
+        Assert.Equal("Onyx 3", onyx3.DisplayName);
+
+        var nemesis = RankCalculator.ResolveRank(2410, matchesPlayed: 30);
+        Assert.Equal(RankTier.Nemesis, nemesis.Tier);
+        Assert.Equal("Nemesis", nemesis.DisplayName);
+
+        var arch100 = RankCalculator.ResolveRank(2500, matchesPlayed: 40);
+        Assert.Equal(RankTier.Archnemesis, arch100.Tier);
+        Assert.Equal(100, arch100.ArchnemesisStanding);
+        Assert.Equal("Archnemesis #100", arch100.DisplayName);
+
+        var arch50 = RankCalculator.ResolveRank(3000, matchesPlayed: 45);
+        Assert.Equal(50, arch50.ArchnemesisStanding);
+        Assert.Equal("Archnemesis #50", arch50.DisplayName);
+
+        var arch1 = RankCalculator.ResolveRank(3600, matchesPlayed: 80);
+        Assert.Equal(1, arch1.ArchnemesisStanding);
+        Assert.Equal("Archnemesis #1", arch1.DisplayName);
+    }
+
+    [Fact]
+    public void EvaluateMatchElo_SkipsShortOrEmptyRunsAndCalibratesValidRuns()
+    {
+        var gridshot = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.Gridshot);
+        var tooShort = new SessionMetrics
+        {
+            ScenarioId = gridshot.Id,
+            ScenarioName = gridshot.Name,
+            Difficulty = gridshot.Difficulty,
+            Score = 500,
+            Hits = 5,
+            Misses = 0,
+            ElapsedSeconds = 5.0
+        };
+
+        var skipped = RankCalculator.EvaluateMatchElo(0, 0, tooShort, gridshot);
+        Assert.False(skipped.Applied);
+        Assert.Equal(0, skipped.EloDelta);
+        Assert.Equal(RankTier.NoRank, skipped.RankAfter.Tier);
+
+        var strongCalibration = new SessionMetrics
+        {
+            ScenarioId = gridshot.Id,
+            ScenarioName = gridshot.Name,
+            Difficulty = gridshot.Difficulty,
+            Score = 8800,
+            Hits = 92,
+            Misses = 4,
+            AverageReactionMs = 210,
+            HitsPerMinute = 92.0,
+            ElapsedSeconds = 60.0
+        };
+
+        var calibrated = RankCalculator.EvaluateMatchElo(0, 0, strongCalibration, gridshot);
+        Assert.True(calibrated.Applied);
+        Assert.True(calibrated.IsCalibrationMatch);
+        Assert.InRange(calibrated.EloAfter, 450, 1450);
+        Assert.NotEqual(RankTier.NoRank, calibrated.RankAfter.Tier);
+
+        var dummy = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.DummyPractice);
+        var followUp = new SessionMetrics
+        {
+            ScenarioId = dummy.Id,
+            ScenarioName = dummy.Name,
+            Difficulty = dummy.Difficulty,
+            Score = 11200,
+            Hits = 420,
+            Misses = 18,
+            AverageReactionMs = 195,
+            HitsPerMinute = 420.0,
+            ElapsedSeconds = 60.0
+        };
+
+        var gained = RankCalculator.EvaluateMatchElo(900, 1, followUp, dummy);
+        Assert.True(gained.Applied);
+        Assert.False(gained.IsCalibrationMatch);
+        Assert.True(gained.EloDelta > 0);
+        Assert.True(gained.EloAfter > 900);
+    }
+
+    [Fact]
+    public void UpdateManifestLogic_ParsesSemverTagsUrlsAndSha256Manifests()
+    {
+        Assert.True(UpdateManifestLogic.TryParseSemver("1.0.1+abc1234", out var v101));
+        Assert.Equal(new Version(1, 0, 1), v101);
+        Assert.True(UpdateManifestLogic.IsNewerVersion("1.0.1", "v1.0.2"));
+        Assert.False(UpdateManifestLogic.IsNewerVersion("1.0.1", "v1.0.1"));
+        Assert.False(UpdateManifestLogic.IsNewerVersion("1.0.2", "v1.0.1"));
+
+        Assert.Equal(
+            "v1.0.2",
+            UpdateManifestLogic.ExtractTagFromLocation("https://github.com/fanswarecommunity-jpg/ORBAIM/releases/tag/v1.0.2"));
+        Assert.Equal(
+            "releases",
+            UpdateManifestLogic.ExtractTagFromLocation("https://github.com/fanswarecommunity-jpg/ORBAIM/releases"));
+
+        const string sums = """
+            0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  ORBAIM-Portable.zip
+            fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210 *ORBAIM-Setup-v1.0.2.exe
+            """;
+        Assert.True(UpdateManifestLogic.TryExtractInstallerEntry(sums, "v1.0.2", out string fileName, out string sha));
+        Assert.Equal("ORBAIM-Setup-v1.0.2.exe", fileName);
+        Assert.Equal("fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210", sha);
+    }
+}

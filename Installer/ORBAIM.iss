@@ -78,11 +78,17 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilen
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait skipifnotsilent; Check: ShouldLaunchAfterSilent
 
 [Code]
 function InitializeSetup(): Boolean;
 begin
   Result := True;
+end;
+
+function ShouldLaunchAfterSilent(): Boolean;
+begin
+  Result := ExpandConstant('{param:LAUNCHAFTER|0}') = '1';
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

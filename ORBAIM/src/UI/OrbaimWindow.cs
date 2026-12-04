@@ -48,12 +48,14 @@ public sealed class OrbaimWindow : GameWindow
     private readonly ConcurrentQueue<Action> _pendingUiActions = new();
 
     private readonly TrainingView _trainingView = new();
+    private readonly RankedView _rankedView = new();
     private readonly CrosshairOverlayView _crosshairOverlayView = new();
     private readonly ConfigurationLabView _configLabView = new();
     private readonly StatisticsView _statisticsView = new();
     private readonly LeaderboardsView _leaderboardsView = new();
     private readonly SettingsView _settingsView;
     private readonly OverlayCoordinator _overlayCoordinator;
+    private readonly AutoUpdaterService _autoUpdater = new();
     private readonly AppIconHelper _iconHelper = new();
 
     private ArenaSceneRenderer? _arenaRenderer;
@@ -65,6 +67,8 @@ public sealed class OrbaimWindow : GameWindow
     private PlayPhase _playPhase = PlayPhase.Ready;
     private ScenarioConfig _selectedScenario = ScenarioPresets.All[0];
     private AdsFrameOutput _adsState;
+    private RankedProfile _rankedProfile = new();
+    private EloMatchOutcome? _lastEloOutcome;
 
     private List<TrainingSessionRecord> _sessions = [];
     private List<TrainingSessionRecord> _topRuns = [];
@@ -146,6 +150,11 @@ public sealed class OrbaimWindow : GameWindow
         _engine.MissOccurred += () => _sound.PlayMiss();
         _engine.SessionCompleted += HandleSessionCompleted;
         _engine.PreparePreview(_selectedScenario);
+
+        if (_settings.AutoCheckForUpdates)
+        {
+            _autoUpdater.CheckForUpdatesAsync();
+        }
 
         if (_settings.SystemTray.StartMinimizedToTray && OperatingSystem.IsWindows())
         {
@@ -255,6 +264,7 @@ public sealed class OrbaimWindow : GameWindow
                     viewW,
                     viewH,
                     isMaximized: WindowState == WindowState.Maximized,
+                    lastEloOutcome: _lastEloOutcome,
                     onStartDrill: StartPlaySession,
                     onResume: ResumePlaySession,
                     onPause: PausePlaySession,
@@ -352,6 +362,7 @@ public sealed class OrbaimWindow : GameWindow
                 RenderSidebarButton("Home", NavSection.Home);
                 RenderSidebarButton("Play Arena", NavSection.Play);
                 RenderSidebarButton("Scenarios", NavSection.Training);
+                RenderSidebarButton("Ranked", NavSection.Ranked);
 
                 ImGui.Spacing();
                 ImGui.TextColored(ThemePalette.TextMuted, "TOOLS & ANALYTICS");
@@ -364,17 +375,20 @@ public sealed class OrbaimWindow : GameWindow
                 ImGui.TextColored(ThemePalette.TextMuted, "SYSTEM");
                 RenderSidebarButton("Settings", NavSection.Settings);
 
-                // Bottom Active Profile Summary Card
-                float footerY = MathF.Max(ImGui.GetCursorPosY() + 18f, viewH - 134f);
+                // Bottom Active Profile Summary Card (with Ranked Standing + Overlay State)
+                float footerY = MathF.Max(ImGui.GetCursorPosY() + 14f, viewH - 148f);
                 ImGui.SetCursorPosY(footerY);
                 ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new NumVec2(14f, 11f));
                 ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
-                if (ImGui.BeginChild("##sidebar_status", new NumVec2(sidebarW - 32f, 114f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+                if (ImGui.BeginChild("##sidebar_status", new NumVec2(sidebarW - 32f, 128f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
                 {
+                    var rankInfo = RankCalculator.ResolveRank(_rankedProfile.Elo, _rankedProfile.MatchesPlayed);
                     ThemePalette.DrawTopAccentStripe(ImGui.GetWindowDrawList(), ImGui.GetWindowPos(), sidebarW - 32f,
-                        overlayActive ? ThemePalette.Emerald : ThemePalette.AccentPrimary(_settings.AccentPreset), 2f);
+                        overlayActive ? ThemePalette.Emerald : rankInfo.PrimaryColor, 2f);
 
-                    ImGui.TextColored(ThemePalette.TextMuted, "ACTIVE LOADOUT");
+                    ImGui.TextColored(ThemePalette.TextMuted, "RANKED & LOADOUT");
+                    ImGui.TextColored(rankInfo.AccentColor,
+                        _rankedProfile.MatchesPlayed > 0 ? $"{rankInfo.DisplayName} ({_rankedProfile.Elo:N0} ELO)" : "No Rank (Uncalibrated)");
                     ImGui.TextUnformatted(_selectedScenario.Name);
                     ImGui.PushFont(_imgui.MonoFont);
                     ImGui.TextColored(ThemePalette.TextSecondary,
@@ -395,6 +409,7 @@ public sealed class OrbaimWindow : GameWindow
             ImGui.SameLine(sidebarW, 0f);
 
             // 2. Right Workspace Column (Top Bar + Active View)
+            var updaterSnap = _autoUpdater.GetSnapshot();
             ImGui.BeginGroup();
             ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new NumVec2(22f, 12f));
             ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgSidebar);
@@ -407,10 +422,23 @@ public sealed class OrbaimWindow : GameWindow
 
                 string playCta = $"Play {_selectedScenario.Name}";
                 float playBtnW = MathF.Max(150f, ImGui.CalcTextSize(playCta).X + 28f);
+                float updBtnW = updaterSnap.UpdateAvailable ? 132f : 0f;
+                float updGap = updaterSnap.UpdateAvailable ? 10f : 0f;
                 const float winCtrlsW = 34f * 3f + 12f;
-                float rightBlockX = MathF.Max(280f, contentW - playBtnW - winCtrlsW - 36f);
+                float rightBlockX = MathF.Max(260f, contentW - playBtnW - updBtnW - updGap - winCtrlsW - 36f);
 
                 ImGui.SameLine(rightBlockX);
+                if (updaterSnap.UpdateAvailable)
+                {
+                    ImGui.SetCursorPosY(12f);
+                    if (ThemePalette.SecondaryButton($"Update {updaterSnap.LatestTag}", new NumVec2(updBtnW, 34f)))
+                    {
+                        _settingsView.SelectCategory(SettingsView.SettingsCategory.Updates);
+                        NavigateTo(NavSection.Settings);
+                    }
+                    ImGui.SameLine(0, updGap);
+                }
+
                 ImGui.SetCursorPosY(12f);
                 if (ThemePalette.PrimaryButton(playCta, _settings.AccentPreset, new NumVec2(playBtnW, 34f)))
                 {
@@ -440,22 +468,42 @@ public sealed class OrbaimWindow : GameWindow
                     case NavSection.Home:
                         HomeView.Render(
                             _imgui!,
+                            _frameDelta,
                             _settings.AccentPreset,
                             _settings,
+                            _rankedProfile,
+                            updaterSnap,
                             _sessions,
                             _profiles,
                             overlayActive,
                             onNavigate: NavigateTo,
-                            onLaunchScenario: EnterPlayReady);
+                            onLaunchScenario: EnterPlayReady,
+                            onTriggerUpdate: () => _autoUpdater.DownloadAndLaunchAsync(() => _pendingUiActions.Enqueue(ForceExitApplication)));
                         break;
 
                     case NavSection.Training:
                         _trainingView.Render(
                             _imgui!,
+                            _frameDelta,
                             _settings.AccentPreset,
                             ref _selectedScenario,
                             _scenarioBests,
                             onLaunchScenario: EnterPlayReady);
+                        break;
+
+                    case NavSection.Ranked:
+                        _rankedView.Render(
+                            _imgui!,
+                            _settings.AccentPreset,
+                            _rankedProfile,
+                            _sessions,
+                            _selectedScenario,
+                            onLaunchScenario: EnterPlayReady,
+                            onResetSeason: () =>
+                            {
+                                _db.ResetRankedProfile();
+                                RefreshCachedData();
+                            });
                         break;
 
                     case NavSection.CrosshairOverlay:
@@ -498,6 +546,7 @@ public sealed class OrbaimWindow : GameWindow
                         _leaderboardsView.Render(
                             _imgui!,
                             _settings.AccentPreset,
+                            _rankedProfile,
                             _topRuns,
                             _scenarioBests);
                         break;
@@ -514,7 +563,10 @@ public sealed class OrbaimWindow : GameWindow
                             },
                             presets: ovUi.Presets,
                             onSavePreset: preset => _overlayCoordinator.SavePreset(preset),
-                            onOpenOverlayTab: () => NavigateTo(NavSection.CrosshairOverlay));
+                            onOpenOverlayTab: () => NavigateTo(NavSection.CrosshairOverlay),
+                            updaterSnap: updaterSnap,
+                            onCheckUpdates: () => _autoUpdater.CheckForUpdatesAsync(),
+                            onDownloadInstallUpdate: () => _autoUpdater.DownloadAndLaunchAsync(() => _pendingUiActions.Enqueue(ForceExitApplication)));
                         break;
                 }
             }
@@ -529,13 +581,14 @@ public sealed class OrbaimWindow : GameWindow
     {
         bool active = _activeNav == section;
         const float btnW = 216f;
-        const float btnH = 35f;
+        const float btnH = 34f;
 
         var cursor = ImGui.GetCursorScreenPos();
         if (ImGui.InvisibleButton($"##nav_{section}", new NumVec2(btnW, btnH)))
             NavigateTo(section);
 
         bool hovered = ImGui.IsItemHovered();
+        float animWeight = ThemePalette.SmoothWeight($"nav_{section}", active || hovered, _frameDelta, 16f);
         var dl = ImGui.GetWindowDrawList();
         var accent = ThemePalette.AccentPrimary(_settings.AccentPreset);
         var softAccent = ThemePalette.AccentSoft(_settings.AccentPreset);
@@ -553,14 +606,20 @@ public sealed class OrbaimWindow : GameWindow
                 ImGui.GetColorU32(softAccent),
                 1.5f);
         }
-        else if (hovered)
+        else if (animWeight > 0.01f)
         {
-            dl.AddRectFilled(rMin, rMax, ImGui.GetColorU32(ThemePalette.BgElevated), 5f);
-            dl.AddRect(rMin, rMax, ImGui.GetColorU32(ThemePalette.BorderSubtle), 5f);
+            var hoverFill = new NumVec4(ThemePalette.BgElevated.X, ThemePalette.BgElevated.Y, ThemePalette.BgElevated.Z, animWeight * 0.95f);
+            var hoverBorder = new NumVec4(ThemePalette.BorderSubtle.X, ThemePalette.BorderSubtle.Y, ThemePalette.BorderSubtle.Z, animWeight * 0.7f);
+            dl.AddRectFilled(rMin, rMax, ImGui.GetColorU32(hoverFill), 5f);
+            dl.AddRect(rMin, rMax, ImGui.GetColorU32(hoverBorder), 5f);
         }
 
-        uint iconCol = ImGui.GetColorU32(active ? softAccent : hovered ? ThemePalette.TextPrimary : ThemePalette.TextSecondary);
-        uint textCol = ImGui.GetColorU32(active || hovered ? ThemePalette.TextPrimary : ThemePalette.TextSecondary);
+        uint iconCol = ImGui.GetColorU32(active
+            ? softAccent
+            : ThemePalette.LerpColor(ThemePalette.TextSecondary, ThemePalette.TextPrimary, animWeight));
+        uint textCol = ImGui.GetColorU32(active
+            ? ThemePalette.TextPrimary
+            : ThemePalette.LerpColor(ThemePalette.TextSecondary, ThemePalette.TextPrimary, animWeight));
 
         ThemePalette.DrawNavIcon(dl, new NumVec2(rMin.X + 20f, rMin.Y + btnH * 0.5f), 6.8f, section, iconCol);
         float textY = rMin.Y + (btnH - ImGui.GetFontSize()) * 0.5f;
@@ -750,6 +809,7 @@ public sealed class OrbaimWindow : GameWindow
         _selectedScenario = scenario;
         _activeNav = NavSection.Play;
         _playPhase = PlayPhase.Ready;
+        _lastEloOutcome = null;
         _adsController.Reset();
         _adsState = default;
         _overlayCoordinator.SetPlayArenaActive(true);
@@ -761,6 +821,7 @@ public sealed class OrbaimWindow : GameWindow
     {
         _activeNav = NavSection.Play;
         _playPhase = PlayPhase.Playing;
+        _lastEloOutcome = null;
         _adsController.Reset();
         _adsState = default;
         _engine.Start(_selectedScenario);
@@ -812,7 +873,8 @@ public sealed class OrbaimWindow : GameWindow
     private void HandleSessionCompleted()
     {
         _sound.PlayComplete();
-        _db.SaveSession(_engine.Metrics, _selectedScenario.Difficulty);
+        var (_, eloOutcome) = _db.SaveSessionWithRank(_engine.Metrics, _selectedScenario);
+        _lastEloOutcome = eloOutcome;
         RefreshCachedData();
         _playPhase = PlayPhase.Results;
         _adsController.Reset();
@@ -828,6 +890,7 @@ public sealed class OrbaimWindow : GameWindow
 
     private void RefreshCachedData()
     {
+        _rankedProfile = _db.GetRankedProfile();
         _sessions = _db.GetSessions(limit: 200);
         _topRuns = _db.GetTopRuns(limit: 50);
         _scenarioBests = _db.GetScenarioBests();
@@ -912,6 +975,7 @@ public sealed class OrbaimWindow : GameWindow
         NavSection.Home => "Home",
         NavSection.Play => "Play Arena",
         NavSection.Training => "Training Scenarios",
+        NavSection.Ranked => "Ranked ELO",
         NavSection.CrosshairOverlay => "Crosshair Overlay",
         NavSection.ConfigLab => "Configuration Lab",
         NavSection.Statistics => "Statistics & Performance",
@@ -980,6 +1044,7 @@ public sealed class OrbaimWindow : GameWindow
 
     protected override void OnUnload()
     {
+        _autoUpdater.Dispose();
         _trayService.Dispose();
         _overlayCoordinator.Dispose();
         _rawInput.Dispose();

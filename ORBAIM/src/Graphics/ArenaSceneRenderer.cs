@@ -117,29 +117,37 @@ public sealed class ArenaSceneRenderer : IDisposable
             }
         }
 
-        // 3. Composite 3D Orb Targets (Core + Equator Halo Ring)
+        // 3. Composite 3D Targets (Orbs + Humanoid Tactical Bots)
         foreach (var target in engine.ActiveTargets)
         {
             if (!target.Active) continue;
 
             float hpRatio = target.MaxHealth > 0f ? Math.Clamp(target.Health / target.MaxHealth, 0f, 1f) : 1f;
-            Vector3 orbColor = hpRatio < 0.7f
-                ? new Vector3(0.92f, 0.48f, 0.35f)
-                : new Vector3(0.32f, 0.46f, 0.98f);
 
-            var sphereModel = Matrix4.CreateScale(target.Radius) * Matrix4.CreateTranslation(target.Position);
-            _targetShader.SetMatrix4("uModel", sphereModel);
-            _targetShader.SetVector3("uBaseColor", orbColor);
-            _targetShader.SetVector3("uEmissiveColor", gridAccent * 1.25f);
-            _targetShader.SetFloat("uHitFlash", target.HitFlash);
-            _sphereMesh.Draw();
+            if (target.VisualKind == TargetVisualKind.Bot)
+            {
+                DrawTacticalBot(target, hpRatio, gridAccent);
+            }
+            else
+            {
+                Vector3 orbColor = hpRatio < 0.7f
+                    ? new Vector3(0.92f, 0.48f, 0.35f)
+                    : new Vector3(0.32f, 0.46f, 0.98f);
 
-            var ringModel = Matrix4.CreateScale(target.Radius) * Matrix4.CreateTranslation(target.Position);
-            _targetShader.SetMatrix4("uModel", ringModel);
-            _targetShader.SetVector3("uBaseColor", new Vector3(0.07f, 0.09f, 0.14f));
-            _targetShader.SetVector3("uEmissiveColor", gridAccent * 0.85f);
-            _targetShader.SetFloat("uHitFlash", target.HitFlash * 0.8f);
-            _ringMesh.Draw();
+                var sphereModel = Matrix4.CreateScale(target.Radius) * Matrix4.CreateTranslation(target.Position);
+                _targetShader.SetMatrix4("uModel", sphereModel);
+                _targetShader.SetVector3("uBaseColor", orbColor);
+                _targetShader.SetVector3("uEmissiveColor", gridAccent * 1.25f);
+                _targetShader.SetFloat("uHitFlash", target.HitFlash);
+                _sphereMesh.Draw();
+
+                var ringModel = Matrix4.CreateScale(target.Radius) * Matrix4.CreateTranslation(target.Position);
+                _targetShader.SetMatrix4("uModel", ringModel);
+                _targetShader.SetVector3("uBaseColor", new Vector3(0.07f, 0.09f, 0.14f));
+                _targetShader.SetVector3("uEmissiveColor", gridAccent * 0.85f);
+                _targetShader.SetFloat("uHitFlash", target.HitFlash * 0.8f);
+                _ringMesh.Draw();
+            }
         }
 
         // 4. Pooled Hit Spark Particles
@@ -159,6 +167,118 @@ public sealed class ArenaSceneRenderer : IDisposable
         }
 
         GL.Disable(EnableCap.CullFace);
+    }
+
+    private void DrawTacticalBot(TargetEntity target, float hpRatio, Vector3 gridAccent)
+    {
+        float r = target.Radius;
+        float stride = MathF.Abs(target.Velocity.X) > 0.1f ? MathF.Sin(target.StridePhase) * (r * 0.18f) : 0f;
+
+        Vector3 armorColor = hpRatio < 0.35f
+            ? new Vector3(0.88f, 0.34f, 0.42f)
+            : (hpRatio < 0.68f ? new Vector3(0.92f, 0.65f, 0.28f) : new Vector3(0.24f, 0.34f, 0.62f));
+        Vector3 darkLimb = new(0.11f, 0.15f, 0.24f);
+        Vector3 headColor = target.LastHitWasHeadshot && target.HitFlash > 0.1f
+            ? new Vector3(1.00f, 0.84f, 0.32f)
+            : new Vector3(0.84f, 0.90f, 1.00f);
+
+        // Torso armor
+        var torsoModel = Matrix4.CreateScale(r * 1.10f, r * 1.35f, r * 0.64f) * Matrix4.CreateTranslation(target.Position);
+        _targetShader.SetMatrix4("uModel", torsoModel);
+        _targetShader.SetVector3("uBaseColor", armorColor);
+        _targetShader.SetVector3("uEmissiveColor", gridAccent * 0.75f);
+        _targetShader.SetFloat("uHitFlash", target.HitFlash);
+        _boxMesh.Draw();
+
+        // Glowing chest plate core
+        var coreModel = Matrix4.CreateScale(r * 0.48f, r * 0.48f, r * 0.12f) *
+                        Matrix4.CreateTranslation(target.Position + new Vector3(0f, r * 0.12f, r * 0.33f));
+        _targetShader.SetMatrix4("uModel", coreModel);
+        _targetShader.SetVector3("uBaseColor", new Vector3(0.32f, 0.82f, 1.0f));
+        _targetShader.SetVector3("uEmissiveColor", gridAccent * 1.4f);
+        _targetShader.SetFloat("uHitFlash", MathF.Max(0.25f, target.HitFlash));
+        _boxMesh.Draw();
+
+        // Left & Right Arms
+        for (int side = -1; side <= 1; side += 2)
+        {
+            var armPos = target.Position + new Vector3(side * r * 0.74f, -r * 0.06f, side * stride * 0.5f);
+            var armModel = Matrix4.CreateScale(r * 0.32f, r * 1.15f, r * 0.34f) * Matrix4.CreateTranslation(armPos);
+            _targetShader.SetMatrix4("uModel", armModel);
+            _targetShader.SetVector3("uBaseColor", darkLimb);
+            _targetShader.SetVector3("uEmissiveColor", gridAccent * 0.25f);
+            _targetShader.SetFloat("uHitFlash", target.HitFlash * 0.5f);
+            _boxMesh.Draw();
+        }
+
+        // Left & Right Legs with gentle stride
+        for (int side = -1; side <= 1; side += 2)
+        {
+            var legPos = target.Position + new Vector3(side * r * 0.30f, -r * 1.24f, -side * stride);
+            var legModel = Matrix4.CreateScale(r * 0.36f, r * 1.20f, r * 0.38f) * Matrix4.CreateTranslation(legPos);
+            _targetShader.SetMatrix4("uModel", legModel);
+            _targetShader.SetVector3("uBaseColor", darkLimb);
+            _targetShader.SetVector3("uEmissiveColor", gridAccent * 0.2f);
+            _targetShader.SetFloat("uHitFlash", target.HitFlash * 0.4f);
+            _boxMesh.Draw();
+        }
+
+        // Head Sphere & Precision Visor
+        var headPos = TrainingEngine.GetBotHeadCenter(target);
+        float headR = TrainingEngine.GetBotHeadRadius(target);
+        var headModel = Matrix4.CreateScale(headR) * Matrix4.CreateTranslation(headPos);
+        _targetShader.SetMatrix4("uModel", headModel);
+        _targetShader.SetVector3("uBaseColor", headColor);
+        _targetShader.SetVector3("uEmissiveColor", new Vector3(0.45f, 0.78f, 1.0f));
+        _targetShader.SetFloat("uHitFlash", target.HitFlash);
+        _sphereMesh.Draw();
+
+        var visorModel = Matrix4.CreateScale(headR * 1.35f, headR * 0.38f, headR * 0.35f) *
+                         Matrix4.CreateTranslation(headPos + new Vector3(0f, headR * 0.06f, headR * 0.78f));
+        _targetShader.SetMatrix4("uModel", visorModel);
+        _targetShader.SetVector3("uBaseColor", new Vector3(0.98f, 0.78f, 0.28f));
+        _targetShader.SetVector3("uEmissiveColor", new Vector3(0.98f, 0.78f, 0.28f));
+        _targetShader.SetFloat("uHitFlash", MathF.Max(0.45f, target.HitFlash));
+        _boxMesh.Draw();
+    }
+
+    public static bool TryProjectWorldToScreen(
+        Vector3 worldPos,
+        TrainingEngine engine,
+        int width,
+        int height,
+        float fovDegrees,
+        out NumVec2 screenPos)
+    {
+        float aspect = width / (float)Math.Max(1, height);
+        var proj = Matrix4.CreatePerspectiveFieldOfView(
+            MathHelper.DegreesToRadians(Math.Clamp(fovDegrees, 30f, 125f)),
+            aspect,
+            0.1f,
+            180f);
+        var camPos = new Vector3(0f, 1.75f, 0f);
+        var view = Matrix4.LookAt(camPos, camPos + engine.GetLookDirection(), Vector3.UnitY);
+
+        var clip = new Vector4(worldPos, 1f) * view * proj;
+        if (clip.W <= 0.05f)
+        {
+            screenPos = NumVec2.Zero;
+            return false;
+        }
+
+        float invW = 1f / clip.W;
+        float ndcX = clip.X * invW;
+        float ndcY = clip.Y * invW;
+        if (ndcX < -1.15f || ndcX > 1.15f || ndcY < -1.15f || ndcY > 1.15f)
+        {
+            screenPos = NumVec2.Zero;
+            return false;
+        }
+
+        screenPos = new NumVec2(
+            (ndcX * 0.5f + 0.5f) * width,
+            (0.5f - ndcY * 0.5f) * height);
+        return true;
     }
 
     public static void DrawCrosshair(ImDrawListPtr dl, NumVec2 center, CrosshairSettings cfg, bool hitmarkerActive, float dynamicExtraGap = 0f)

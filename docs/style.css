@@ -151,6 +151,7 @@ a {
   cursor: pointer;
   transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.16s ease, color 0.16s ease;
   white-space: nowrap;
+  max-width: 100%;
 }
 
 .btn:focus-visible {
@@ -861,7 +862,7 @@ a {
   .hero-layout,
   .release-panel,
   .ps-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .feature-grid {
@@ -883,8 +884,19 @@ a {
     gap: 14px;
   }
 
+  .titlebar-left {
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .titlebar-section {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .desktop-body {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .app-sidebar {
@@ -893,7 +905,7 @@ a {
 
   .feature-grid,
   .req-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .release-panel {
@@ -902,5 +914,7 @@ a {
 
   .btn-lg {
     width: 100%;
+    white-space: normal;
+    text-align: center;
   }
 }

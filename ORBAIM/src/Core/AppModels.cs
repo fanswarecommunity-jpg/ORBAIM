@@ -8,6 +8,7 @@ public enum NavSection
     Home,
     Play,
     Training,
+    Ranked,
     CrosshairOverlay,
     ConfigLab,
     Statistics,
@@ -93,6 +94,7 @@ public sealed record UserSettings
     public string GraphicsQuality { get; init; } = "High";
     public float MasterVolume { get; init; } = 0.65f;
     public string AccentPreset { get; init; } = "Indigo";
+    public bool AutoCheckForUpdates { get; init; } = true;
     public CrosshairSettings Crosshair { get; init; } = new();
     public AdsSettings Ads { get; init; } = new();
     public SystemTraySettings SystemTray { get; init; } = new();
@@ -111,7 +113,11 @@ public sealed record TrainingSessionRecord(
     double AvgReactionMs,
     double HitsPerMinute,
     double DurationSeconds,
-    string CreatedAtUtc);
+    string CreatedAtUtc,
+    int EloBefore = 0,
+    int EloAfter = 0,
+    int EloDelta = 0,
+    string RankLabel = "No Rank");
 
 public sealed record ScenarioBestSummary(
     string ScenarioId,

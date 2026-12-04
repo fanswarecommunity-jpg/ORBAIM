@@ -13,11 +13,13 @@ public sealed class LeaderboardsView
     public void Render(
         ImGuiController imgui,
         string accentPreset,
+        RankedProfile rankedProfile,
         IReadOnlyList<TrainingSessionRecord> topRuns,
         IReadOnlyList<ScenarioBestSummary> scenarioBests)
     {
         var softAccent = ThemePalette.AccentSoft(accentPreset);
         float availW = ImGui.GetContentRegionAvail().X;
+        var rankInfo = RankCalculator.ResolveRank(rankedProfile.Elo, rankedProfile.MatchesPlayed);
 
         var filterLabels = new string[ScenarioPresets.All.Count + 1];
         filterLabels[0] = "All Scenarios";
@@ -28,10 +30,10 @@ public sealed class LeaderboardsView
 
         ImGui.BeginGroup();
         ImGui.PushFont(imgui.HeadingFont);
-        ImGui.TextUnformatted("Local Leaderboards & Personal Records");
+        ImGui.TextUnformatted("Local Leaderboards & Ranked Records");
         ImGui.PopFont();
         ImGui.TextColored(ThemePalette.TextSecondary,
-            "Offline SQLite personal best rankings by scenario, score, and reaction latency.");
+            $"Current Rank: {rankInfo.DisplayName} ({rankedProfile.Elo:N0} ELO) · Offline SQLite personal best rankings.");
         ImGui.EndGroup();
 
         ImGui.SameLine(MathF.Max(420f, availW - 235f));
@@ -92,17 +94,18 @@ public sealed class LeaderboardsView
             else
             {
                 const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.ScrollY;
-                if (ImGui.BeginTable("lb_table", 8, flags, new Vector2(availW - 34f, tableCardH - 64f)))
+                if (ImGui.BeginTable("lb_table", 9, flags, new Vector2(availW - 34f, tableCardH - 64f)))
                 {
                     ImGui.TableSetupScrollFreeze(0, 1);
-                    ImGui.TableSetupColumn("Rank", ImGuiTableColumnFlags.WidthFixed, 64f);
-                    ImGui.TableSetupColumn("Scenario", ImGuiTableColumnFlags.WidthStretch, 1.5f);
-                    ImGui.TableSetupColumn("Difficulty", ImGuiTableColumnFlags.WidthStretch, 0.9f);
-                    ImGui.TableSetupColumn("Score", ImGuiTableColumnFlags.WidthStretch, 0.9f);
-                    ImGui.TableSetupColumn("Accuracy", ImGuiTableColumnFlags.WidthStretch, 0.9f);
-                    ImGui.TableSetupColumn("Reaction", ImGuiTableColumnFlags.WidthStretch, 0.9f);
-                    ImGui.TableSetupColumn("HPM", ImGuiTableColumnFlags.WidthStretch, 0.8f);
-                    ImGui.TableSetupColumn("Recorded", ImGuiTableColumnFlags.WidthStretch, 1.0f);
+                    ImGui.TableSetupColumn("Pos", ImGuiTableColumnFlags.WidthFixed, 54f);
+                    ImGui.TableSetupColumn("Scenario", ImGuiTableColumnFlags.WidthStretch, 1.4f);
+                    ImGui.TableSetupColumn("Difficulty", ImGuiTableColumnFlags.WidthStretch, 0.8f);
+                    ImGui.TableSetupColumn("Score", ImGuiTableColumnFlags.WidthStretch, 0.85f);
+                    ImGui.TableSetupColumn("Accuracy", ImGuiTableColumnFlags.WidthStretch, 0.8f);
+                    ImGui.TableSetupColumn("Reaction", ImGuiTableColumnFlags.WidthStretch, 0.8f);
+                    ImGui.TableSetupColumn("HPM", ImGuiTableColumnFlags.WidthStretch, 0.7f);
+                    ImGui.TableSetupColumn("Rank", ImGuiTableColumnFlags.WidthStretch, 1.1f);
+                    ImGui.TableSetupColumn("Recorded", ImGuiTableColumnFlags.WidthStretch, 0.9f);
                     ImGui.TableHeadersRow();
 
                     for (int i = 0; i < filteredRuns.Count; i++)
@@ -147,6 +150,9 @@ public sealed class LeaderboardsView
                         ImGui.PushFont(imgui.MonoFont);
                         ImGui.TextUnformatted($"{run.HitsPerMinute:F1}");
                         ImGui.PopFont();
+
+                        ImGui.TableNextColumn();
+                        ImGui.TextUnformatted(string.IsNullOrWhiteSpace(run.RankLabel) ? "No Rank" : run.RankLabel);
 
                         ImGui.TableNextColumn();
                         string date = DateTime.TryParse(run.CreatedAtUtc, out var dt) ? dt.ToLocalTime().ToString("yyyy-MM-dd") : run.CreatedAtUtc;

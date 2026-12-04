@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using ORBAIM.Core;
 using ORBAIM.Overlay;
+using ORBAIM.Scenarios;
 using ORBAIM.Training;
 
 namespace ORBAIM.Storage;
@@ -81,14 +82,39 @@ public sealed class SqliteRepository : IDisposable
                     default_preset_id TEXT,
                     updated_at_utc TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS ranked_profile (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    elo INTEGER NOT NULL DEFAULT 0,
+                    peak_elo INTEGER NOT NULL DEFAULT 0,
+                    matches_played INTEGER NOT NULL DEFAULT 0,
+                    rank_label TEXT NOT NULL DEFAULT 'No Rank',
+                    updated_at_utc TEXT NOT NULL
+                );
             """;
             cmd.ExecuteNonQuery();
         }
 
         // Preserve existing user databases created before desktop migration by safely adding any new columns
         EnsureColumnExists("training_sessions", "scenario_id", "TEXT NOT NULL DEFAULT 'Gridshot'");
+        EnsureColumnExists("training_sessions", "elo_before", "INTEGER NOT NULL DEFAULT 0");
+        EnsureColumnExists("training_sessions", "elo_after", "INTEGER NOT NULL DEFAULT 0");
+        EnsureColumnExists("training_sessions", "elo_delta", "INTEGER NOT NULL DEFAULT 0");
+        EnsureColumnExists("training_sessions", "rank_label", "TEXT NOT NULL DEFAULT 'No Rank'");
         EnsureColumnExists("config_profiles", "field_count", "INTEGER NOT NULL DEFAULT 0");
+        EnsureRankedProfileRow();
         SeedDefaultOverlayCatalog();
+    }
+
+    private void EnsureRankedProfileRow()
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = """
+            INSERT OR IGNORE INTO ranked_profile (id, elo, peak_elo, matches_played, rank_label, updated_at_utc)
+            VALUES (1, 0, 0, 0, 'No Rank', $now);
+        """;
+        cmd.Parameters.AddWithValue("$now", DateTime.UtcNow.ToString("O"));
+        cmd.ExecuteNonQuery();
     }
 
     private void SeedDefaultOverlayCatalog()
@@ -163,6 +189,14 @@ public sealed class SqliteRepository : IDisposable
     }
 
     public bool SaveSession(SessionMetrics metrics, string difficulty)
+        => SaveSessionWithRank(metrics, new ScenarioConfig
+        {
+            Kind = Enum.TryParse<ScenarioKind>(metrics.ScenarioId, out var k) ? k : ScenarioKind.Gridshot,
+            Name = metrics.ScenarioName,
+            Difficulty = difficulty
+        }).IsPersonalBest;
+
+    public (bool IsPersonalBest, EloMatchOutcome EloOutcome) SaveSessionWithRank(SessionMetrics metrics, ScenarioConfig scenario)
     {
         string scenarioId = string.IsNullOrWhiteSpace(metrics.ScenarioId)
             ? metrics.ScenarioName.Replace(" ", "")
@@ -172,19 +206,38 @@ public sealed class SqliteRepository : IDisposable
         bool isPersonalBest = metrics.Score > previousBest && metrics.Score > 0;
         metrics.IsPersonalBest = isPersonalBest;
 
+        var profile = GetRankedProfile();
+        var eloOutcome = RankCalculator.EvaluateMatchElo(profile.Elo, profile.MatchesPlayed, metrics, scenario);
+
+        if (eloOutcome.Applied)
+        {
+            int nextMatches = profile.MatchesPlayed + 1;
+            int nextPeak = Math.Max(profile.PeakElo, eloOutcome.EloAfter);
+            SaveRankedProfile(new RankedProfile
+            {
+                Elo = eloOutcome.EloAfter,
+                PeakElo = nextPeak,
+                MatchesPlayed = nextMatches,
+                RankLabel = eloOutcome.RankAfter.DisplayName,
+                UpdatedAtUtc = DateTime.UtcNow.ToString("O")
+            });
+        }
+
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
             INSERT INTO training_sessions (
                 scenario_id, scenario_name, difficulty, score, hits, misses, targets_destroyed,
-                accuracy_percent, avg_reaction_ms, hits_per_minute, duration_seconds, created_at_utc
+                accuracy_percent, avg_reaction_ms, hits_per_minute, duration_seconds, created_at_utc,
+                elo_before, elo_after, elo_delta, rank_label
             ) VALUES (
                 $scenarioId, $scenario, $difficulty, $score, $hits, $misses, $destroyed,
-                $accuracy, $reaction, $hpm, $duration, $createdAt
+                $accuracy, $reaction, $hpm, $duration, $createdAt,
+                $eloBefore, $eloAfter, $eloDelta, $rankLabel
             );
         """;
         cmd.Parameters.AddWithValue("$scenarioId", scenarioId);
         cmd.Parameters.AddWithValue("$scenario", metrics.ScenarioName);
-        cmd.Parameters.AddWithValue("$difficulty", difficulty);
+        cmd.Parameters.AddWithValue("$difficulty", scenario.Difficulty);
         cmd.Parameters.AddWithValue("$score", metrics.Score);
         cmd.Parameters.AddWithValue("$hits", metrics.Hits);
         cmd.Parameters.AddWithValue("$misses", metrics.Misses);
@@ -194,8 +247,67 @@ public sealed class SqliteRepository : IDisposable
         cmd.Parameters.AddWithValue("$hpm", metrics.HitsPerMinute);
         cmd.Parameters.AddWithValue("$duration", metrics.ElapsedSeconds);
         cmd.Parameters.AddWithValue("$createdAt", DateTime.UtcNow.ToString("O"));
+        cmd.Parameters.AddWithValue("$eloBefore", eloOutcome.EloBefore);
+        cmd.Parameters.AddWithValue("$eloAfter", eloOutcome.EloAfter);
+        cmd.Parameters.AddWithValue("$eloDelta", eloOutcome.EloDelta);
+        cmd.Parameters.AddWithValue("$rankLabel", eloOutcome.RankAfter.DisplayName);
         cmd.ExecuteNonQuery();
-        return isPersonalBest;
+
+        return (isPersonalBest, eloOutcome);
+    }
+
+    public RankedProfile GetRankedProfile()
+    {
+        EnsureRankedProfileRow();
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = "SELECT elo, peak_elo, matches_played, rank_label, updated_at_utc FROM ranked_profile WHERE id = 1;";
+        using var reader = cmd.ExecuteReader();
+        if (reader.Read())
+        {
+            return new RankedProfile
+            {
+                Elo = reader.GetInt32(0),
+                PeakElo = reader.GetInt32(1),
+                MatchesPlayed = reader.GetInt32(2),
+                RankLabel = reader.GetString(3),
+                UpdatedAtUtc = reader.GetString(4)
+            };
+        }
+        return new RankedProfile();
+    }
+
+    public void SaveRankedProfile(RankedProfile profile)
+    {
+        string now = string.IsNullOrWhiteSpace(profile.UpdatedAtUtc) ? DateTime.UtcNow.ToString("O") : profile.UpdatedAtUtc;
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO ranked_profile (id, elo, peak_elo, matches_played, rank_label, updated_at_utc)
+            VALUES (1, $elo, $peak, $matches, $rank, $now)
+            ON CONFLICT(id) DO UPDATE SET
+                elo = excluded.elo,
+                peak_elo = excluded.peak_elo,
+                matches_played = excluded.matches_played,
+                rank_label = excluded.rank_label,
+                updated_at_utc = excluded.updated_at_utc;
+        """;
+        cmd.Parameters.AddWithValue("$elo", Math.Max(0, profile.Elo));
+        cmd.Parameters.AddWithValue("$peak", Math.Max(0, profile.PeakElo));
+        cmd.Parameters.AddWithValue("$matches", Math.Max(0, profile.MatchesPlayed));
+        cmd.Parameters.AddWithValue("$rank", string.IsNullOrWhiteSpace(profile.RankLabel) ? "No Rank" : profile.RankLabel);
+        cmd.Parameters.AddWithValue("$now", now);
+        cmd.ExecuteNonQuery();
+    }
+
+    public void ResetRankedProfile()
+    {
+        SaveRankedProfile(new RankedProfile
+        {
+            Elo = 0,
+            PeakElo = 0,
+            MatchesPlayed = 0,
+            RankLabel = "No Rank",
+            UpdatedAtUtc = DateTime.UtcNow.ToString("O")
+        });
     }
 
     public int GetBestScore(string scenarioName)
@@ -214,7 +326,8 @@ public sealed class SqliteRepository : IDisposable
         {
             cmd.CommandText = """
                 SELECT id, scenario_id, scenario_name, difficulty, score, hits, misses, targets_destroyed,
-                       accuracy_percent, avg_reaction_ms, hits_per_minute, duration_seconds, created_at_utc
+                       accuracy_percent, avg_reaction_ms, hits_per_minute, duration_seconds, created_at_utc,
+                       elo_before, elo_after, elo_delta, rank_label
                 FROM training_sessions
                 WHERE scenario_id = $scenarioId
                 ORDER BY id DESC LIMIT $limit;
@@ -225,7 +338,8 @@ public sealed class SqliteRepository : IDisposable
         {
             cmd.CommandText = """
                 SELECT id, scenario_id, scenario_name, difficulty, score, hits, misses, targets_destroyed,
-                       accuracy_percent, avg_reaction_ms, hits_per_minute, duration_seconds, created_at_utc
+                       accuracy_percent, avg_reaction_ms, hits_per_minute, duration_seconds, created_at_utc,
+                       elo_before, elo_after, elo_delta, rank_label
                 FROM training_sessions
                 ORDER BY id DESC LIMIT $limit;
             """;
@@ -248,7 +362,8 @@ public sealed class SqliteRepository : IDisposable
         {
             cmd.CommandText = """
                 SELECT id, scenario_id, scenario_name, difficulty, score, hits, misses, targets_destroyed,
-                       accuracy_percent, avg_reaction_ms, hits_per_minute, duration_seconds, created_at_utc
+                       accuracy_percent, avg_reaction_ms, hits_per_minute, duration_seconds, created_at_utc,
+                       elo_before, elo_after, elo_delta, rank_label
                 FROM training_sessions
                 WHERE scenario_id = $scenarioId
                 ORDER BY score DESC, accuracy_percent DESC LIMIT $limit;
@@ -259,7 +374,8 @@ public sealed class SqliteRepository : IDisposable
         {
             cmd.CommandText = """
                 SELECT id, scenario_id, scenario_name, difficulty, score, hits, misses, targets_destroyed,
-                       accuracy_percent, avg_reaction_ms, hits_per_minute, duration_seconds, created_at_utc
+                       accuracy_percent, avg_reaction_ms, hits_per_minute, duration_seconds, created_at_utc,
+                       elo_before, elo_after, elo_delta, rank_label
                 FROM training_sessions
                 ORDER BY score DESC, accuracy_percent DESC LIMIT $limit;
             """;
@@ -699,7 +815,11 @@ public sealed class SqliteRepository : IDisposable
             r.GetDouble(9),
             r.GetDouble(10),
             r.GetDouble(11),
-            r.GetString(12));
+            r.GetString(12),
+            r.GetInt32(13),
+            r.GetInt32(14),
+            r.GetInt32(15),
+            r.GetString(16));
 
     public void Dispose() => _connection.Dispose();
 }

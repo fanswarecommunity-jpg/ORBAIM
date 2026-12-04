@@ -13,6 +13,7 @@ public sealed class SessionMetrics
     public int Hits { get; set; }
     public int Misses { get; set; }
     public int TargetsDestroyed { get; set; }
+    public int Headshots { get; set; }
     public double AccuracyPercent => (Hits + Misses) == 0 ? 100.0 : Math.Round(100.0 * Hits / (Hits + Misses), 2);
     public double AverageReactionMs { get; set; }
     public double HitsPerMinute { get; set; }
@@ -46,6 +47,7 @@ public sealed class TrainingEngine
     public float YawRadians { get; set; }
     public float PitchRadians { get; set; }
     public float HitmarkerTimer { get; private set; }
+    public float HeadshotTimer { get; private set; }
 
     public event Action<bool>? HitOccurred;
     public event Action? MissOccurred;
@@ -58,6 +60,8 @@ public sealed class TrainingEngine
             t.Active = false;
             t.HitFlash = 0f;
             t.Health = 1f;
+            t.DisplayHpNormalized = 1f;
+            t.LastHitWasHeadshot = false;
         });
         _sparks = Array.ConvertAll(new SparkParticle[96], _ => new SparkParticle());
     }
@@ -72,6 +76,7 @@ public sealed class TrainingEngine
         _spawnCooldown = 0f;
         _trackingTickAccum = 0;
         HitmarkerTimer = 0f;
+        HeadshotTimer = 0f;
         YawRadians = 0f;
         PitchRadians = 0f;
 
@@ -82,6 +87,7 @@ public sealed class TrainingEngine
         Metrics.Hits = 0;
         Metrics.Misses = 0;
         Metrics.TargetsDestroyed = 0;
+        Metrics.Headshots = 0;
         Metrics.AverageReactionMs = 0;
         Metrics.HitsPerMinute = 0;
         Metrics.ElapsedSeconds = 0;
@@ -125,6 +131,7 @@ public sealed class TrainingEngine
     public void Update(float dt, double yawDeltaRad, double pitchDeltaRad, bool firePressed, bool fireHeld)
     {
         if (HitmarkerTimer > 0f) HitmarkerTimer = MathF.Max(0f, HitmarkerTimer - dt);
+        if (HeadshotTimer > 0f) HeadshotTimer = MathF.Max(0f, HeadshotTimer - dt);
         UpdateSparks(dt);
 
         if (!IsRunning || IsPaused || IsCompleted) return;
@@ -173,6 +180,12 @@ public sealed class TrainingEngine
         Metrics.HitsPerMinute = _elapsed > 0.5f ? Math.Round(Metrics.Hits / (_elapsed / 60.0), 1) : 0;
     }
 
+    public static Vector3 GetBotHeadCenter(TargetEntity target)
+        => target.Position + new Vector3(0f, target.Radius * 1.18f, 0f);
+
+    public static float GetBotHeadRadius(TargetEntity target)
+        => target.Radius * 0.44f;
+
     private void UpdateSparks(float dt)
     {
         foreach (var s in _sparks)
@@ -209,25 +222,45 @@ public sealed class TrainingEngine
     private void UpdateTargets(float dt)
     {
         float halfSpanX = _config.TargetDistance * 0.42f;
-        const float minY = 1.1f;
-        const float maxY = 5.2f;
+        bool isBot = _config.VisualKind == TargetVisualKind.Bot;
+        float minY = isBot ? 1.35f : 1.1f;
+        float maxY = isBot ? 2.55f : 5.2f;
 
         foreach (var target in _activeTargets)
         {
             if (target.HitFlash > 0f)
                 target.HitFlash = MathF.Max(0f, target.HitFlash - dt * 8f);
 
+            float actualHpRatio = target.MaxHealth > 0f ? Math.Clamp(target.Health / target.MaxHealth, 0f, 1f) : 1f;
+            float lerpFactor = 1f - MathF.Exp(-14f * dt);
+            target.DisplayHpNormalized += (actualHpRatio - target.DisplayHpNormalized) * lerpFactor;
+
             if (_config.TargetSpeed <= 0f) continue;
 
             target.Position += target.Velocity * dt;
             target.DirectionTimer -= dt;
+            target.StridePhase += dt * Math.Max(1.5f, MathF.Abs(target.Velocity.X) * 2.1f);
 
-            if (_config.Kind == ScenarioKind.ReactiveTracking && target.DirectionTimer <= 0f)
+            if ((_config.Kind == ScenarioKind.ReactiveTracking || _config.Kind == ScenarioKind.DummyPractice) && target.DirectionTimer <= 0f)
             {
-                target.DirectionTimer = 0.35f + (float)_rng.NextDouble() * 0.65f;
+                target.DirectionTimer = _config.Kind == ScenarioKind.DummyPractice
+                    ? 0.60f + (float)_rng.NextDouble() * 0.90f
+                    : 0.35f + (float)_rng.NextDouble() * 0.65f;
                 float dir = _rng.Next(0, 2) == 0 ? -1f : 1f;
+                float speedScale = _config.Kind == ScenarioKind.DummyPractice
+                    ? 0.72f + (float)_rng.NextDouble() * 0.40f
+                    : 1.0f;
+                target.Velocity.X = dir * _config.TargetSpeed * speedScale;
+                target.Velocity.Y = _config.Kind == ScenarioKind.DummyPractice
+                    ? ((float)_rng.NextDouble() - 0.5f) * 0.85f
+                    : ((float)_rng.NextDouble() - 0.5f) * _config.TargetSpeed * 0.35f;
+            }
+            else if (_config.Kind == ScenarioKind.SniperPractice && target.DirectionTimer <= 0f)
+            {
+                target.DirectionTimer = 0.85f + (float)_rng.NextDouble() * 1.15f;
+                float dir = _rng.Next(0, 3) == 0 ? 0f : (_rng.Next(0, 2) == 0 ? -1f : 1f);
                 target.Velocity.X = dir * _config.TargetSpeed;
-                target.Velocity.Y = ((float)_rng.NextDouble() - 0.5f) * _config.TargetSpeed * 0.35f;
+                target.Velocity.Y = 0f;
             }
 
             if (MathF.Abs(target.Position.X) > halfSpanX)
@@ -249,15 +282,45 @@ public sealed class TrainingEngine
         Vector3 rayDir = GetLookDirection();
 
         TargetEntity? hitTarget = null;
+        bool hitWasHeadshot = false;
         float bestDist = float.MaxValue;
 
         foreach (var target in _activeTargets)
         {
             if (!target.Active) continue;
-            if (IntersectRaySphere(rayOrigin, rayDir, target.Position, target.Radius, out float t) && t < bestDist)
+
+            if (target.VisualKind == TargetVisualKind.Bot)
+            {
+                Vector3 headCenter = GetBotHeadCenter(target);
+                float headR = GetBotHeadRadius(target);
+                if (IntersectRaySphere(rayOrigin, rayDir, headCenter, headR, out float tHead) && tHead < bestDist)
+                {
+                    bestDist = tHead;
+                    hitTarget = target;
+                    hitWasHeadshot = true;
+                }
+
+                // Chest + lower torso capsules for reliable full-body hit registration
+                if (IntersectRaySphere(rayOrigin, rayDir, target.Position, target.Radius * 0.78f, out float tChest) && tChest < bestDist)
+                {
+                    bestDist = tChest;
+                    hitTarget = target;
+                    hitWasHeadshot = false;
+                }
+
+                Vector3 lowerTorso = target.Position - new Vector3(0f, target.Radius * 0.85f, 0f);
+                if (IntersectRaySphere(rayOrigin, rayDir, lowerTorso, target.Radius * 0.65f, out float tLower) && tLower < bestDist)
+                {
+                    bestDist = tLower;
+                    hitTarget = target;
+                    hitWasHeadshot = false;
+                }
+            }
+            else if (IntersectRaySphere(rayOrigin, rayDir, target.Position, target.Radius, out float t) && t < bestDist)
             {
                 bestDist = t;
                 hitTarget = target;
+                hitWasHeadshot = false;
             }
         }
 
@@ -266,6 +329,13 @@ public sealed class TrainingEngine
             Metrics.Hits++;
             HitmarkerTimer = 0.14f;
             hitTarget.HitFlash = 1f;
+            hitTarget.LastHitWasHeadshot = hitWasHeadshot;
+            if (hitWasHeadshot)
+            {
+                Metrics.Headshots++;
+                HeadshotTimer = 0.42f;
+            }
+
             if (!isTrackingSample)
             {
                 double reaction = Math.Max(40.0, HighPrecisionTimer.NowMilliseconds() - hitTarget.SpawnTimestampMs);
@@ -273,16 +343,22 @@ public sealed class TrainingEngine
                 Metrics.AverageReactionMs = Math.Round(_reactionSamplesMs.Average(), 1);
             }
 
-            float damage = _config.Kind == ScenarioKind.TargetSwitching ? 0.5f : 1f;
-            hitTarget.Health -= damage;
+            float damage = ComputeHitDamage(hitTarget, hitWasHeadshot);
+            hitTarget.Health = MathF.Max(0f, hitTarget.Health - damage);
 
-            int basePts = _config.IsTrackingMode ? 25 : 100;
+            int basePts = _config.Kind switch
+            {
+                ScenarioKind.SniperPractice => hitWasHeadshot ? 185 : 95,
+                ScenarioKind.DummyPractice => hitWasHeadshot ? 42 : 26,
+                _ => _config.IsTrackingMode ? 25 : 100
+            };
             Metrics.Score += (int)(basePts * (0.5 + Metrics.AccuracyPercent / 100.0));
 
-            if (hitTarget.Health <= 0f && !_config.IsTrackingMode)
+            bool canDestroy = !_config.IsTrackingMode || hitTarget.VisualKind == TargetVisualKind.Bot;
+            if (hitTarget.Health <= 0f && canDestroy)
             {
                 Metrics.TargetsDestroyed++;
-                EmitSparks(hitTarget.Position, 10);
+                EmitSparks(hitWasHeadshot ? GetBotHeadCenter(hitTarget) : hitTarget.Position, hitWasHeadshot ? 14 : 10);
                 HitOccurred?.Invoke(true);
                 _activeTargets.Remove(hitTarget);
                 _targetPool.Return(hitTarget);
@@ -305,6 +381,20 @@ public sealed class TrainingEngine
                 MissOccurred?.Invoke();
             }
         }
+    }
+
+    private float ComputeHitDamage(TargetEntity target, bool headshot)
+    {
+        if (target.VisualKind == TargetVisualKind.Bot)
+        {
+            if (_config.Kind == ScenarioKind.SniperPractice)
+                return headshot ? target.MaxHealth : 55f;
+
+            // DummyPractice tracking ticks (every 50ms)
+            return headshot ? 24f : 13f;
+        }
+
+        return _config.Kind == ScenarioKind.TargetSwitching ? 0.5f : 1f;
     }
 
     public Vector3 GetLookDirection()
@@ -336,14 +426,38 @@ public sealed class TrainingEngine
         var target = _targetPool.Rent();
         target.Id = _nextTargetId++;
         target.Radius = _config.TargetRadius;
-        target.MaxHealth = _config.Kind == ScenarioKind.TargetSwitching ? 1.5f : 1f;
+        target.VisualKind = _config.VisualKind;
+        target.MaxHealth = _config.VisualKind == TargetVisualKind.Bot
+            ? MathF.Max(20f, _config.BotMaxHp)
+            : (_config.Kind == ScenarioKind.TargetSwitching ? 1.5f : 1f);
         target.Health = target.MaxHealth;
+        target.DisplayHpNormalized = 1f;
         target.HitFlash = 0f;
+        target.LastHitWasHeadshot = false;
+        target.StridePhase = (float)_rng.NextDouble() * MathF.PI * 2f;
         target.SpawnTimestampMs = HighPrecisionTimer.NowMilliseconds();
         target.Active = true;
 
         float z = -_config.TargetDistance;
-        if (_config.UseLatticePositions)
+        if (_config.VisualKind == TargetVisualKind.Bot)
+        {
+            float spreadX = _config.TargetDistance * 0.36f;
+            float x = 0f;
+            for (int attempt = 0; attempt < 10; attempt++)
+            {
+                x = ((float)_rng.NextDouble() * 2f - 1f) * spreadX;
+                if (!_activeTargets.Any(t => MathF.Abs(t.Position.X - x) < target.Radius * 2.4f))
+                    break;
+            }
+            float botY = _config.Kind == ScenarioKind.SniperPractice
+                ? 1.55f + (float)_rng.NextDouble() * 0.55f
+                : 1.50f + (float)_rng.NextDouble() * 0.45f;
+            float botZ = _config.Kind == ScenarioKind.SniperPractice
+                ? z + ((float)_rng.NextDouble() * 2f - 1f) * 2.2f
+                : z + ((float)_rng.NextDouble() * 2f - 1f) * 1.4f;
+            target.Position = new Vector3(x, botY, botZ);
+        }
+        else if (_config.UseLatticePositions)
         {
             float[] xs = [-3.2f, -1.6f, 0f, 1.6f, 3.2f];
             float[] ys = [1.85f, 3.1f, 4.35f];
@@ -372,8 +486,11 @@ public sealed class TrainingEngine
         if (_config.TargetSpeed > 0f)
         {
             float dir = _rng.Next(0, 2) == 0 ? -1f : 1f;
-            target.Velocity = new Vector3(dir * _config.TargetSpeed, ((float)_rng.NextDouble() - 0.5f) * 1.1f, 0f);
-            target.DirectionTimer = 0.4f + (float)_rng.NextDouble() * 0.5f;
+            float yVel = _config.VisualKind == TargetVisualKind.Bot
+                ? 0f
+                : ((float)_rng.NextDouble() - 0.5f) * 1.1f;
+            target.Velocity = new Vector3(dir * _config.TargetSpeed, yVel, 0f);
+            target.DirectionTimer = 0.45f + (float)_rng.NextDouble() * 0.65f;
         }
         else
         {

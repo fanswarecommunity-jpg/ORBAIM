@@ -112,6 +112,54 @@ public sealed class SqliteRepositoryTests : IDisposable
         Assert.Equal(110f, loaded.Fov);
         Assert.Equal("Blue", loaded.AccentPreset);
         Assert.Equal("#22D3EE", loaded.Crosshair.DotColor);
+        Assert.True(loaded.AutoCheckForUpdates);
+    }
+
+    [Fact]
+    public void PersistsRankedEloProgressionAndResetsSeasonCleanly()
+    {
+        using var repo = new SqliteRepository(_dbPath);
+
+        var initial = repo.GetRankedProfile();
+        Assert.Equal(0, initial.MatchesPlayed);
+        Assert.Equal("No Rank", initial.RankLabel);
+
+        var sniper = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.SniperPractice);
+        var metrics = new SessionMetrics
+        {
+            ScenarioId = sniper.Id,
+            ScenarioName = sniper.Name,
+            Difficulty = sniper.Difficulty,
+            Score = 6400,
+            Hits = 44,
+            Misses = 4,
+            TargetsDestroyed = 28,
+            Headshots = 20,
+            AverageReactionMs = 225,
+            HitsPerMinute = 44.0,
+            ElapsedSeconds = 60.0
+        };
+
+        var (_, outcome) = repo.SaveSessionWithRank(metrics, sniper);
+        Assert.True(outcome.Applied);
+        Assert.True(outcome.IsCalibrationMatch);
+
+        var updated = repo.GetRankedProfile();
+        Assert.Equal(1, updated.MatchesPlayed);
+        Assert.Equal(outcome.EloAfter, updated.Elo);
+        Assert.Equal(outcome.EloAfter, updated.PeakElo);
+        Assert.Equal(outcome.RankAfter.DisplayName, updated.RankLabel);
+
+        var sessions = repo.GetSessions(limit: 5);
+        var logged = Assert.Single(sessions);
+        Assert.Equal(outcome.EloAfter, logged.EloAfter);
+        Assert.Equal(outcome.RankAfter.DisplayName, logged.RankLabel);
+
+        repo.ResetRankedProfile();
+        var reset = repo.GetRankedProfile();
+        Assert.Equal(0, reset.Elo);
+        Assert.Equal(0, reset.MatchesPlayed);
+        Assert.Equal("No Rank", reset.RankLabel);
     }
 
     public void Dispose()

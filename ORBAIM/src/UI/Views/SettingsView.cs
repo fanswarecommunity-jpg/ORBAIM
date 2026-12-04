@@ -3,6 +3,7 @@ using ImGuiNET;
 using ORBAIM.Core;
 using ORBAIM.Graphics;
 using ORBAIM.Input;
+using ORBAIM.Platform;
 
 namespace ORBAIM.UI.Views;
 
@@ -16,7 +17,8 @@ public sealed class SettingsView
         Crosshair,
         Performance,
         Input,
-        Audio
+        Audio,
+        Updates
     }
 
     private static readonly (SettingsCategory Category, string Title, string Subtitle)[] Categories =
@@ -27,7 +29,8 @@ public sealed class SettingsView
         (SettingsCategory.Crosshair, "Crosshair", "Reticle geometry, colors, outlines, dynamic spread, and presets"),
         (SettingsCategory.Performance, "Performance", "Frame rate cap, VSync, and OpenGL arena rendering quality"),
         (SettingsCategory.Input, "Input", "Base sensitivity, mouse DPI, cm/360° math, and Windows Raw Input"),
-        (SettingsCategory.Audio, "Audio", "Master volume and procedural hit / miss audio feedback")
+        (SettingsCategory.Audio, "Audio", "Master volume and procedural hit / miss audio feedback"),
+        (SettingsCategory.Updates, "Updates", "Built-in GitHub Releases AutoUpdater with SHA-256 checksum verification")
     ];
 
     private static readonly string[] DisplayModes = ["Fullscreen", "Borderless Windowed", "Windowed"];
@@ -55,6 +58,11 @@ public sealed class SettingsView
         _draft = saved;
     }
 
+    public void SelectCategory(SettingsCategory category)
+    {
+        _activeCategory = category;
+    }
+
     public void Render(
         ImGuiController imgui,
         float deltaSeconds,
@@ -62,7 +70,10 @@ public sealed class SettingsView
         Action<CrosshairSettings>? onLiveCrosshairChanged = null,
         IReadOnlyList<CrosshairPreset>? presets = null,
         Action<CrosshairPreset>? onSavePreset = null,
-        Action? onOpenOverlayTab = null)
+        Action? onOpenOverlayTab = null,
+        UpdaterStatusSnapshot? updaterSnap = null,
+        Action? onCheckUpdates = null,
+        Action? onDownloadInstallUpdate = null)
     {
         if (_savedBannerTimer > 0f)
             _savedBannerTimer = MathF.Max(0f, _savedBannerTimer - deltaSeconds);
@@ -128,7 +139,11 @@ public sealed class SettingsView
                     ImGui.PushStyleColor(ImGuiCol.Border, new Vector4(0, 0, 0, 0));
                 }
 
-                if (ImGui.Button($"{cat.Title}##set_cat_{cat.Category}", new Vector2(rowW, 38f)))
+                string titleText = cat.Category == SettingsCategory.Updates && (updaterSnap?.UpdateAvailable ?? false)
+                    ? $"{cat.Title} *"
+                    : cat.Title;
+
+                if (ImGui.Button($"{titleText}##set_cat_{cat.Category}", new Vector2(rowW, 38f)))
                     _activeCategory = cat.Category;
 
                 if (active)
@@ -186,6 +201,9 @@ public sealed class SettingsView
                     break;
                 case SettingsCategory.Audio:
                     RenderAudioSection(ctrlW);
+                    break;
+                case SettingsCategory.Updates:
+                    RenderUpdatesSection(imgui, contentW, softAccent, updaterSnap, onCheckUpdates, onDownloadInstallUpdate);
                     break;
             }
         }
@@ -395,5 +413,77 @@ public sealed class SettingsView
         ImGui.Spacing();
         ImGui.TextColored(ThemePalette.TextSecondary,
             "Synthesizes low-latency hit confirmation, target destruction chime, miss tick, and session completion cues via native Windows Audio.");
+    }
+
+    private void RenderUpdatesSection(
+        ImGuiController imgui,
+        float contentW,
+        Vector4 softAccent,
+        UpdaterStatusSnapshot? snap,
+        Action? onCheckUpdates,
+        Action? onDownloadInstallUpdate)
+    {
+        bool autoCheck = _draft.AutoCheckForUpdates;
+        if (ImGui.Checkbox("Automatically check for updates on launch", ref autoCheck))
+            _draft = _draft with { AutoCheckForUpdates = autoCheck };
+
+        ImGui.Spacing();
+
+        float boxW = MathF.Min(640f, contentW - 40f);
+        ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgNested);
+        if (ImGui.BeginChild("upd_status_card", new Vector2(boxW, 198f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+        {
+            string curVer = snap?.CurrentVersion ?? UpdateManifestLogic.GetAssemblySemver();
+            ImGui.TextColored(ThemePalette.TextMuted, "INSTALLED VERSION");
+            ImGui.PushFont(imgui.DisplayFont);
+            ImGui.TextColored(softAccent, $"ORBAIM v{curVer}");
+            ImGui.PopFont();
+
+            if (snap is not null)
+            {
+                Vector4 tone = snap.State switch
+                {
+                    AutoUpdaterState.UpToDate or AutoUpdaterState.ReadyToInstall => ThemePalette.Emerald,
+                    AutoUpdaterState.UpdateAvailable => ThemePalette.Sky,
+                    AutoUpdaterState.Error => ThemePalette.Rose,
+                    _ => ThemePalette.TextSecondary
+                };
+                ImGui.PushTextWrapPos(boxW - 28f);
+                ImGui.TextColored(tone, snap.StatusMessage);
+                ImGui.PopTextWrapPos();
+
+                if (snap.State is AutoUpdaterState.Downloading or AutoUpdaterState.Verifying)
+                {
+                    ImGui.Spacing();
+                    ImGui.ProgressBar(snap.DownloadProgress, new Vector2(boxW - 36f, 20f));
+                }
+                else if (!string.IsNullOrWhiteSpace(snap.ExpectedSha256))
+                {
+                    ImGui.PushFont(imgui.MonoFont);
+                    ImGui.TextColored(ThemePalette.TextMuted, $"SHA-256: {snap.ExpectedSha256[..Math.Min(32, snap.ExpectedSha256.Length)]}...");
+                    ImGui.PopFont();
+                }
+
+                ImGui.SetCursorPosY(148f);
+                bool busy = snap.State is AutoUpdaterState.Checking or AutoUpdaterState.Downloading or AutoUpdaterState.Verifying;
+                if (ThemePalette.SecondaryButton(busy ? "Checking..." : "Check for Updates", new Vector2(180f, 34f)) && !busy)
+                    onCheckUpdates?.Invoke();
+
+                if (snap.UpdateAvailable)
+                {
+                    ImGui.SameLine();
+                    if (ThemePalette.PrimaryButton($"Download & Install {snap.LatestTag}", _draft.AccentPreset, new Vector2(246f, 34f)) && !busy)
+                        onDownloadInstallUpdate?.Invoke();
+                }
+            }
+        }
+        ImGui.EndChild();
+        ImGui.PopStyleColor();
+
+        ImGui.Spacing();
+        ImGui.PushTextWrapPos(MathF.Min(640f, contentW - 40f));
+        ImGui.TextColored(ThemePalette.TextMuted,
+            "AutoUpdater resolves https://github.com/fanswarecommunity-jpg/ORBAIM/releases/latest directly, verifies SHA256SUMS.txt, and preserves %LOCALAPPDATA%\\ORBAIM\\orbaim.db.");
+        ImGui.PopTextWrapPos();
     }
 }

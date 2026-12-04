@@ -8,6 +8,8 @@ namespace ORBAIM.UI;
 
 public static class ThemePalette
 {
+    private static readonly Dictionary<string, float> HoverWeights = new(StringComparer.Ordinal);
+
     public static readonly Vector2 DefaultWindowPadding = new(16f, 14f);
 
     public static readonly Vector4 BgApp = new(0.027f, 0.035f, 0.055f, 1f);        // #07090E
@@ -25,6 +27,19 @@ public static class ThemePalette
     public static readonly Vector4 Amber = new(0.980f, 0.784f, 0.275f, 1f);
     public static readonly Vector4 Rose = new(0.976f, 0.412f, 0.506f, 1f);
     public static readonly Vector4 Sky = new(0.220f, 0.741f, 0.973f, 1f);         // #38BDF8 Electric Blue
+
+    public static float SmoothWeight(string key, bool targetActive, float deltaSeconds, float speed = 15f)
+    {
+        float cur = HoverWeights.GetValueOrDefault(key, targetActive ? 1f : 0f);
+        float target = targetActive ? 1f : 0f;
+        float alpha = 1f - MathF.Exp(-MathF.Max(1f, speed) * Math.Clamp(deltaSeconds, 0.0005f, 0.1f));
+        float next = cur + (target - cur) * alpha;
+        HoverWeights[key] = next;
+        return next;
+    }
+
+    public static Vector4 LerpColor(Vector4 a, Vector4 b, float t)
+        => a + (b - a) * Math.Clamp(t, 0f, 1f);
 
     public static Vector4 AccentPrimary(string preset) => preset switch
     {
@@ -60,17 +75,17 @@ public static class ThemePalette
     {
         var style = ImGui.GetStyle();
         style.WindowPadding = DefaultWindowPadding;
-        style.FramePadding = new Vector2(11f, 7f);
+        style.FramePadding = new Vector2(12f, 7f);
         style.CellPadding = new Vector2(10f, 7f);
-        style.ItemSpacing = new Vector2(10f, 8f);
+        style.ItemSpacing = new Vector2(10f, 9f);
         style.ItemInnerSpacing = new Vector2(8f, 6f);
         style.WindowRounding = 8f;
-        style.ChildRounding = 7f;
-        style.FrameRounding = 5f;
-        style.PopupRounding = 6f;
-        style.ScrollbarRounding = 4f;
+        style.ChildRounding = 8f;
+        style.FrameRounding = 6f;
+        style.PopupRounding = 7f;
+        style.ScrollbarRounding = 5f;
         style.GrabRounding = 4f;
-        style.TabRounding = 5f;
+        style.TabRounding = 6f;
         style.WindowBorderSize = 1f;
         style.ChildBorderSize = 1f;
         style.FrameBorderSize = 1f;
@@ -174,6 +189,69 @@ public static class ThemePalette
         dl.AddLine(new Vector2(center.X, center.Y + inner), new Vector2(center.X, center.Y + outer), tickCol, 1.6f);
     }
 
+    public static void DrawRankBadge(ImDrawListPtr dl, Vector2 center, float radius, RankInfo rank)
+    {
+        uint bgCol = ImGui.GetColorU32(BgApp);
+        uint glowCol = ImGui.GetColorU32(new Vector4(rank.PrimaryColor.X, rank.PrimaryColor.Y, rank.PrimaryColor.Z, 0.24f));
+        uint ringCol = ImGui.GetColorU32(rank.PrimaryColor);
+        uint highCol = ImGui.GetColorU32(rank.AccentColor);
+        uint coreDark = ImGui.GetColorU32(BgNested);
+
+        dl.AddCircleFilled(center, radius * 1.06f, glowCol, 28);
+        dl.AddCircleFilled(center, radius * 0.94f, bgCol, 28);
+        dl.AddCircle(center, radius * 0.94f, ringCol, 28, 2.2f);
+
+        // Inner tactical diamond / shield polygon
+        float r = radius * 0.62f;
+        var top = new Vector2(center.X, center.Y - r);
+        var right = new Vector2(center.X + r * 0.85f, center.Y - r * 0.12f);
+        var bottom = new Vector2(center.X, center.Y + r * 0.92f);
+        var left = new Vector2(center.X - r * 0.85f, center.Y - r * 0.12f);
+
+        dl.AddQuadFilled(top, right, bottom, left, coreDark);
+        dl.AddQuad(top, right, bottom, left, highCol, 1.8f);
+
+        if (rank.Tier == RankTier.NoRank)
+        {
+            dl.AddLine(new Vector2(center.X - r * 0.35f, center.Y), new Vector2(center.X + r * 0.35f, center.Y), highCol, 2.2f);
+            return;
+        }
+
+        if (rank.Tier == RankTier.Archnemesis)
+        {
+            // Crown spikes + gold core
+            dl.AddTriangleFilled(
+                new Vector2(center.X - r * 0.55f, center.Y - r * 0.45f),
+                new Vector2(center.X - r * 0.25f, center.Y - r * 0.95f),
+                new Vector2(center.X, center.Y - r * 0.55f),
+                highCol);
+            dl.AddTriangleFilled(
+                new Vector2(center.X + r * 0.55f, center.Y - r * 0.45f),
+                new Vector2(center.X + r * 0.25f, center.Y - r * 0.95f),
+                new Vector2(center.X, center.Y - r * 0.55f),
+                highCol);
+            dl.AddCircleFilled(center, r * 0.28f, ringCol, 16);
+        }
+        else if (rank.Tier == RankTier.Nemesis)
+        {
+            dl.AddCircleFilled(center, r * 0.32f, ringCol, 16);
+            dl.AddLine(new Vector2(center.X - r * 0.52f, center.Y - r * 0.32f), new Vector2(center.X + r * 0.52f, center.Y + r * 0.32f), highCol, 2f);
+            dl.AddLine(new Vector2(center.X + r * 0.52f, center.Y - r * 0.32f), new Vector2(center.X - r * 0.52f, center.Y + r * 0.32f), highCol, 2f);
+        }
+        else
+        {
+            int pips = ((int)rank.Tier - 1) % 3 + 1;
+            float spacing = r * 0.24f;
+            float baseY = center.Y + r * 0.16f - (pips - 1) * spacing * 0.45f;
+            for (int p = 0; p < pips; p++)
+            {
+                float y = baseY + p * spacing;
+                dl.AddLine(new Vector2(center.X - r * 0.36f, y), new Vector2(center.X, y - r * 0.22f), highCol, 2f);
+                dl.AddLine(new Vector2(center.X, y - r * 0.22f), new Vector2(center.X + r * 0.36f, y), highCol, 2f);
+            }
+        }
+    }
+
     public static void DrawNavIcon(ImDrawListPtr dl, Vector2 center, float half, NavSection section, uint col)
     {
         float t = 1.5f;
@@ -208,6 +286,16 @@ public static class ThemePalette
                 dl.AddCircle(center, half * 0.35f, col, 14, t);
                 dl.AddLine(new Vector2(center.X - half, center.Y), new Vector2(center.X - half * 0.45f, center.Y), col, t);
                 dl.AddLine(new Vector2(center.X + half * 0.45f, center.Y), new Vector2(center.X + half, center.Y), col, t);
+                break;
+            }
+            case NavSection.Ranked:
+            {
+                var pTop = new Vector2(center.X, center.Y - half * 0.88f);
+                var pRight = new Vector2(center.X + half * 0.72f, center.Y - half * 0.10f);
+                var pBot = new Vector2(center.X, center.Y + half * 0.88f);
+                var pLeft = new Vector2(center.X - half * 0.72f, center.Y - half * 0.10f);
+                dl.AddQuad(pTop, pRight, pBot, pLeft, col, t);
+                dl.AddCircleFilled(new Vector2(center.X, center.Y - half * 0.05f), 2.0f, col, 10);
                 break;
             }
             case NavSection.CrosshairOverlay:
@@ -295,7 +383,6 @@ public static class ThemePalette
         dl.AddRectFilled(min, max, bg, 5f);
         dl.AddRect(min, max, borderCol, 5f);
 
-        // Tactical perspective floor horizon lines
         float hy = min.Y + h * 0.72f;
         dl.AddLine(new Vector2(min.X + 4f, hy), new Vector2(max.X - 4f, hy), gridCol, 1f);
         dl.AddLine(new Vector2(center.X, hy), new Vector2(min.X + w * 0.12f, max.Y - 2f), gridCol, 1f);
@@ -306,6 +393,22 @@ public static class ThemePalette
             dl.AddCircleFilled(pos, r * 1.55f, orbGlow, 18);
             dl.AddCircleFilled(pos, r, orbFill, 18);
             dl.AddCircleFilled(pos + new Vector2(-r * 0.28f, -r * 0.28f), MathF.Max(1.2f, r * 0.26f), orbCore, 10);
+        }
+
+        void DrawBotSilhouette(Vector2 feetCenter, float scale, float hpRatio)
+        {
+            float bw = 9f * scale;
+            float bh = 13f * scale;
+            var torsoMin = new Vector2(feetCenter.X - bw * 0.5f, feetCenter.Y - bh - 3f * scale);
+            var torsoMax = new Vector2(feetCenter.X + bw * 0.5f, feetCenter.Y - 3f * scale);
+            dl.AddRectFilled(torsoMin, torsoMax, orbFill, 2f);
+            dl.AddCircleFilled(new Vector2(feetCenter.X, torsoMin.Y - 4f * scale), 3.6f * scale, orbCore, 12);
+
+            float barW = 22f * scale;
+            var hpMin = new Vector2(feetCenter.X - barW * 0.5f, torsoMin.Y - 12f * scale);
+            var hpMax = new Vector2(feetCenter.X + barW * 0.5f, torsoMin.Y - 9f * scale);
+            dl.AddRectFilled(hpMin, hpMax, ImGui.GetColorU32(BgElevated), 1f);
+            dl.AddRectFilled(hpMin, new Vector2(hpMin.X + barW * hpRatio, hpMax.Y), ImGui.GetColorU32(Emerald), 1f);
         }
 
         switch (sc.Kind)
@@ -409,6 +512,22 @@ public static class ThemePalette
                 DrawOrb(center + new Vector2(w * 0.30f, 5f), 6.0f);
                 break;
             }
+            case ScenarioKind.DummyPractice:
+            {
+                DrawBotSilhouette(center + new Vector2(-w * 0.18f, h * 0.24f), 1.0f, 0.72f);
+                DrawBotSilhouette(center + new Vector2(w * 0.20f, h * 0.22f), 0.9f, 0.44f);
+                dl.AddLine(center + new Vector2(-w * 0.18f, 0f), center + new Vector2(w * 0.20f, -2f), skyLine, 1.2f);
+                break;
+            }
+            case ScenarioKind.SniperPractice:
+            {
+                var scopeC = center + new Vector2(w * 0.12f, -2f);
+                DrawBotSilhouette(center + new Vector2(w * 0.12f, h * 0.28f), 0.78f, 1.0f);
+                dl.AddCircle(scopeC, 14f, ImGui.GetColorU32(Amber), 24, 1.4f);
+                dl.AddLine(scopeC - new Vector2(20f, 0f), scopeC + new Vector2(20f, 0f), gridCol, 1f);
+                dl.AddLine(scopeC - new Vector2(0f, 18f), scopeC + new Vector2(0f, 18f), gridCol, 1f);
+                break;
+            }
             default:
             {
                 dl.AddRect(center - new Vector2(18f, 12f), center + new Vector2(18f, 12f), skyLine, 3f, ImDrawFlags.None, 1.3f);
@@ -498,8 +617,8 @@ public static class ThemePalette
         float height = 108f,
         Vector4? topAccent = null)
     {
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(14f, 11f));
-        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(8f, 4f));
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(14f, 10f));
+        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(8f, 3f));
         ImGui.PushStyleColor(ImGuiCol.ChildBg, BgNested);
         if (ImGui.BeginChild(id, new Vector2(width, height), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
         {

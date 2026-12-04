@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ORBAIM — Precision Windows Aim Trainer &amp; Crosshair Overlay</title>
-  <meta name="description" content="Download ORBAIM for Windows 10/11 (x64). Native OpenGL 3D aim trainer with 10 scenarios, Right-Click ADS, Crosshair Studio, external game overlay, and Configuration Lab." />
+  <meta name="description" content="Download ORBAIM for Windows 10/11 (x64). Native OpenGL 3D aim trainer with 12 scenarios (including Tactical Bots), Ranked ELO ladder, Right-Click ADS, Crosshair Overlay, AutoUpdater, and Configuration Lab." />
   <meta property="og:title" content="ORBAIM — Train smarter. Aim better." />
-  <meta property="og:description" content="Official Windows installer and PowerShell deployment for the ORBAIM native desktop aim training application." />
+  <meta property="og:description" content="Official Windows installer and PowerShell deployment for ORBAIM v1.0.1 with Tactical Bot drills, Ranked ELO progression, and External Crosshair Overlay." />
   <meta property="og:type" content="website" />
   <link rel="icon" type="image/svg+xml" href="./assets/orbaim-logo.svg" />
   <link rel="alternate icon" href="./assets/orbaim.ico" />
@@ -48,7 +48,7 @@
             <span class="hero-subtitle-line">Train smarter. Aim better.</span>
           </h1>
           <p class="hero-lead">
-            A professional aim training application for Windows. Native C#/.NET 10 performance with Raw Input mouse capture, 10 training scenarios, Right-Click ADS aiming, an external Crosshair Overlay, and offline SQLite analytics.
+            A professional aim training application for Windows. Native C#/.NET 10 performance with Raw Input mouse capture, 12 scenarios including Tactical Bots, a Ranked ELO ladder, Right-Click ADS, Crosshair Overlay, and built-in AutoUpdater.
           </p>
 
           <div class="hero-cta-group">
@@ -69,7 +69,7 @@
           <dl class="hero-meta-strip">
             <div class="meta-item">
               <dt>Release</dt>
-              <dd class="mono" id="hero-version">v1.0.0</dd>
+              <dd class="mono" id="hero-version">v1.0.1</dd>
             </div>
             <div class="meta-item">
               <dt>Platform</dt>
@@ -108,6 +108,7 @@
                 <div class="sidebar-item active">Home</div>
                 <div class="sidebar-item">Play Arena</div>
                 <div class="sidebar-item">Training</div>
+                <div class="sidebar-item">Ranked</div>
                 <div class="sidebar-item">Crosshair Overlay</div>
                 <div class="sidebar-item">Config Lab</div>
                 <div class="sidebar-item">Statistics</div>
@@ -166,11 +167,11 @@
                   </div>
                   <div class="telemetry-cell">
                     <span class="t-label">Scenarios</span>
-                    <span class="t-val mono">10 Built-In</span>
+                    <span class="t-val mono">12 Built-In</span>
                   </div>
                   <div class="telemetry-cell">
-                    <span class="t-label">Overlay</span>
-                    <span class="t-val mono">Auto-Detect</span>
+                    <span class="t-label">Ladder</span>
+                    <span class="t-val mono">Ranked ELO</span>
                   </div>
                 </div>
               </div>
@@ -191,20 +192,20 @@
         <div class="feature-grid">
           <article class="feature-card">
             <div class="card-accent accent-purple"></div>
-            <h3>3D Aim Training Engine</h3>
-            <p>Hardware-accelerated OpenGL 3.3 Core arena paired with Windows Raw Input (<code>WM_INPUT</code>) mouse capture, configurable FOV, hit sparks, and low-latency Win32 PCM audio feedback.</p>
+            <h3>12 Scenarios &amp; Tactical Bots</h3>
+            <p>Train Gridshot, Microshot, Sixshot, Flicking, Tracking, Reactive Tracking, Target Switching, Precision, Speed Training, Dummy Practice (250 HP bots), Sniper Practice (headshot bots), and Custom drills.</p>
           </article>
 
           <article class="feature-card">
             <div class="card-accent accent-blue"></div>
-            <h3>10 Training Scenarios</h3>
-            <p>Train Gridshot, Microshot, Sixshot, Flicking, Tracking, Reactive Tracking, Target Switching, Precision, Speed Training, or fully custom target parameters.</p>
+            <h3>Competitive Ranked ELO</h3>
+            <p>Track offline ELO across every drill from Bronze 1–3 through Onyx, Nemesis, and Archnemesis (Top 100 – #1), with per-match deltas persisted in local SQLite.</p>
           </article>
 
           <article class="feature-card">
             <div class="card-accent accent-purple"></div>
             <h3>Right-Click ADS Aiming</h3>
-            <p>Configure separate ADS sensitivity multipliers, smooth zoom FOV transitions, and hold or toggle right-click aiming behavior inside training drills.</p>
+            <p>Native OpenGL 3.3 Core arena paired with Raw Input (<code>WM_INPUT</code>), configurable ADS sensitivity multipliers, smooth zoom FOV transitions, and hold or toggle aiming.</p>
           </article>
 
           <article class="feature-card">
@@ -221,8 +222,8 @@
 
           <article class="feature-card">
             <div class="card-accent accent-blue"></div>
-            <h3>SQLite Analytics &amp; System Tray</h3>
-            <p>Track accuracy, reaction latency, hits per minute, and personal leaderboards offline in <code>%LOCALAPPDATA%\ORBAIM\orbaim.db</code> with native Windows System Tray control.</p>
+            <h3>SQLite Analytics &amp; AutoUpdater</h3>
+            <p>Store accuracy, reaction latency, ranked history, and leaderboards locally in <code>%LOCALAPPDATA%\ORBAIM\orbaim.db</code> with System Tray control and SHA-256 verified in-app updates.</p>
           </article>
         </div>
       </div>
@@ -360,7 +361,7 @@
       <div class="footer-brand">
         <img src="./assets/orbaim-logo.svg" alt="ORBAIM" width="20" height="20" />
         <span>ORBAIM</span>
-        <span class="footer-ver mono" id="footer-version">v1.0.0</span>
+        <span class="footer-ver mono" id="footer-version">v1.0.1</span>
       </div>
 
       <div class="footer-links">

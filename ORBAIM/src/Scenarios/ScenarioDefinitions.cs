@@ -13,7 +13,15 @@ public enum ScenarioKind
     TargetSwitching,
     Precision,
     SpeedTraining,
+    DummyPractice,
+    SniperPractice,
     Custom
+}
+
+public enum TargetVisualKind
+{
+    Orb,
+    Bot
 }
 
 public sealed record ScenarioConfig
@@ -32,6 +40,8 @@ public sealed record ScenarioConfig
     public string Difficulty { get; init; } = "Standard";
     public bool IsTrackingMode { get; init; } = false;
     public bool UseLatticePositions { get; init; } = true;
+    public TargetVisualKind VisualKind { get; init; } = TargetVisualKind.Orb;
+    public float BotMaxHp { get; init; } = 100f;
 }
 
 public static class ScenarioPresets
@@ -47,6 +57,8 @@ public static class ScenarioPresets
         new() { Kind = ScenarioKind.TargetSwitching, Name = "Target Switching", Category = "Switching", DurationSeconds = 60, TargetRadius = 0.50f, TargetSpeed = 4.2f, SpawnRatePerSecond = 4f, TargetDistance = 15f, TargetCount = 4, Difficulty = "Standard", IsTrackingMode = false, UseLatticePositions = false, Description = "Eliminate multi-HP moving orbs and chain directly onto the next target." },
         new() { Kind = ScenarioKind.Precision, Name = "Precision", Category = "Flicking", DurationSeconds = 60, TargetRadius = 0.20f, TargetSpeed = 1.4f, SpawnRatePerSecond = 4f, TargetDistance = 19f, TargetCount = 3, Difficulty = "Master", UseLatticePositions = false, Description = "Low-tolerance micro-orbs for steady crosshair placement and minimal overshoot." },
         new() { Kind = ScenarioKind.SpeedTraining, Name = "Speed Training", Category = "Speed", DurationSeconds = 45, TargetRadius = 0.72f, TargetSpeed = 0f, SpawnRatePerSecond = 12f, TargetDistance = 12f, TargetCount = 5, Difficulty = "Beginner", UseLatticePositions = false, Description = "Oversized targets tuned to break mouse acceleration and speed plateaus." },
+        new() { Kind = ScenarioKind.DummyPractice, Name = "Dummy Practice", Category = "Tracking", DurationSeconds = 60, TargetRadius = 0.56f, TargetSpeed = 4.8f, SpawnRatePerSecond = 4f, TargetDistance = 14f, TargetCount = 2, Difficulty = "Standard", IsTrackingMode = true, UseLatticePositions = false, VisualKind = TargetVisualKind.Bot, BotMaxHp = 250f, Description = "Strafing tactical bots with 250 HP bars you can continuously track until eliminated." },
+        new() { Kind = ScenarioKind.SniperPractice, Name = "Sniper Practice", Category = "Flicking", DurationSeconds = 60, TargetRadius = 0.46f, TargetSpeed = 3.2f, SpawnRatePerSecond = 4f, TargetDistance = 23f, TargetCount = 3, Difficulty = "Hard", IsTrackingMode = false, UseLatticePositions = false, VisualKind = TargetVisualKind.Bot, BotMaxHp = 100f, Description = "Long-range peeking bots (100 HP). Use Right-Click ADS zoom for 1-tap headshots or 2-tap body kills." },
         new() { Kind = ScenarioKind.Custom, Name = "Custom Scenario", Category = "Custom", DurationSeconds = 60, TargetRadius = 0.48f, TargetSpeed = 2.5f, SpawnRatePerSecond = 5f, TargetDistance = 14f, TargetCount = 3, Difficulty = "Custom", UseLatticePositions = false, Description = "Fully parameterized scenario with user-defined target scale, velocity, and spawn rules." },
     ];
 }
@@ -60,6 +72,10 @@ public sealed class TargetEntity
     public float HitFlash;
     public float Health = 1f;
     public float MaxHealth = 1f;
+    public float DisplayHpNormalized = 1f;
+    public TargetVisualKind VisualKind = TargetVisualKind.Orb;
+    public float StridePhase;
+    public bool LastHitWasHeadshot;
     public long SpawnTimestampMs;
     public float DirectionTimer;
     public bool Active;

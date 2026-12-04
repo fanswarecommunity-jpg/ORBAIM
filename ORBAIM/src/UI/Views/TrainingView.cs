@@ -14,6 +14,7 @@ public sealed class TrainingView
 
     public void Render(
         ImGuiController imgui,
+        float deltaSeconds,
         string accentPreset,
         ref ScenarioConfig selectedScenario,
         IReadOnlyList<ScenarioBestSummary> scenarioBests,
@@ -28,7 +29,7 @@ public sealed class TrainingView
         ImGui.TextUnformatted("Training Scenarios");
         ImGui.PopFont();
         ImGui.TextColored(ThemePalette.TextSecondary,
-            "Select from 10 calibrated scenarios or customize target radius, movement speed, distance, and spawn cadence.");
+            $"Select from {ScenarioPresets.All.Count} calibrated scenarios (including Dummy & Sniper Bots) or customize parameters live.");
         ImGui.Spacing();
 
         for (int i = 0; i < Categories.Length; i++)
@@ -59,32 +60,43 @@ public sealed class TrainingView
 
         // Left: Scenario Cards Grid with Tactical Thumbnails & Quick Play
         ImGui.BeginChild("training_grid", new Vector2(leftW, bodyH), ImGuiChildFlags.None);
-        float cardW = (leftW - 14f) * 0.5f;
+        float cardW = (leftW - 22f) * 0.5f;
+        const float cardH = 162f;
+
         for (int i = 0; i < visible.Count; i++)
         {
             var sc = visible[i];
-            if (i % 2 == 1) ImGui.SameLine();
+            if (i % 2 == 1) ImGui.SameLine(0, 10f);
             bool isSelected = selectedScenario.Kind == sc.Kind;
             var pb = scenarioBests.FirstOrDefault(b => b.ScenarioId == sc.Id || b.ScenarioName == sc.Name);
             var diffCol = ThemePalette.DifficultyColor(sc.Difficulty);
 
-            ImGui.PushStyleColor(ImGuiCol.ChildBg, isSelected ? ThemePalette.BgElevated : ThemePalette.BgCard);
-            ImGui.PushStyleColor(ImGuiCol.Border, isSelected ? accent : ThemePalette.Border);
-            if (ImGui.BeginChild($"tr_card_{sc.Id}", new Vector2(cardW, 152f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+            bool hovered = ImGui.IsMouseHoveringRect(ImGui.GetCursorScreenPos(), ImGui.GetCursorScreenPos() + new Vector2(cardW, cardH));
+            float wHover = ThemePalette.SmoothWeight($"tr_card_{sc.Id}", hovered || isSelected, deltaSeconds, 14f);
+            var bgCol = isSelected
+                ? ThemePalette.BgElevated
+                : ThemePalette.LerpColor(ThemePalette.BgCard, ThemePalette.BgElevated, wHover * 0.55f);
+            var borderCol = isSelected
+                ? accent
+                : ThemePalette.LerpColor(ThemePalette.Border, softAccent, wHover * 0.65f);
+
+            ImGui.PushStyleColor(ImGuiCol.ChildBg, bgCol);
+            ImGui.PushStyleColor(ImGuiCol.Border, borderCol);
+            if (ImGui.BeginChild($"tr_card_{sc.Id}", new Vector2(cardW, cardH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
             {
                 var p0 = ImGui.GetWindowPos();
                 var dl = ImGui.GetWindowDrawList();
                 if (isSelected)
                     ThemePalette.DrawTopAccentStripe(dl, p0, cardW, accent, 2f);
+                else if (sc.VisualKind == TargetVisualKind.Bot)
+                    ThemePalette.DrawTopAccentStripe(dl, p0, cardW, ThemePalette.Sky, 1.5f);
 
-                // Compact tactical thumbnail on top-right
                 float thumbW = 86f;
                 float thumbH = 50f;
                 var thumbMin = new Vector2(p0.X + cardW - thumbW - 12f, p0.Y + 12f);
                 var thumbMax = new Vector2(thumbMin.X + thumbW, thumbMin.Y + thumbH);
                 ThemePalette.DrawScenarioThumbnail(dl, thumbMin, thumbMax, sc, accentPreset);
 
-                // Left metadata + title
                 ImGui.TextColored(diffCol, sc.Difficulty.ToUpperInvariant());
                 ImGui.SameLine();
                 ImGui.TextColored(ThemePalette.TextMuted, $"· {sc.Category}");
@@ -93,21 +105,24 @@ public sealed class TrainingView
                 ImGui.TextUnformatted(sc.Name);
                 ImGui.PopFont();
 
-                ImGui.PushTextWrapPos(cardW - thumbW - 22f);
+                ImGui.PushTextWrapPos(cardW - thumbW - 24f);
                 ImGui.TextColored(ThemePalette.TextSecondary, sc.Description);
                 ImGui.PopTextWrapPos();
 
                 // Bottom footer row inside card
-                ImGui.SetCursorPosY(112f);
+                ImGui.SetCursorPosY(cardH - 38f);
                 ImGui.PushFont(imgui.MonoFont);
+                string unit = sc.VisualKind == TargetVisualKind.Bot
+                    ? $"bot{(sc.TargetCount > 1 ? "s" : "")} · {sc.BotMaxHp:F0}HP"
+                    : $"orb{(sc.TargetCount > 1 ? "s" : "")}";
                 string statText = pb is not null
                     ? $"PB {pb.BestScore:N0} · {sc.DurationSeconds}s"
-                    : $"{sc.DurationSeconds}s · {sc.TargetCount} orb{(sc.TargetCount > 1 ? "s" : "")}";
+                    : $"{sc.DurationSeconds}s · {sc.TargetCount} {unit}";
                 ImGui.TextColored(pb is not null ? softAccent : ThemePalette.TextMuted, statText);
                 ImGui.PopFont();
 
                 ImGui.SameLine(MathF.Max(140f, cardW - 92f));
-                ImGui.SetCursorPosY(109f);
+                ImGui.SetCursorPosY(cardH - 41f);
                 bool playClicked = isSelected
                     ? ThemePalette.PrimaryButton($"Play##tr_play_{sc.Id}", accentPreset, new Vector2(76f, 26f))
                     : ThemePalette.SecondaryButton($"Play##tr_play_{sc.Id}", new Vector2(76f, 26f));
@@ -160,13 +175,13 @@ public sealed class TrainingView
             ImGui.Spacing();
             var previewPos = ImGui.GetCursorScreenPos();
             float previewW = MathF.Max(180f, rightW - 34f);
-            ThemePalette.DrawScenarioThumbnail(dl, previewPos, previewPos + new Vector2(previewW, 76f), selectedScenario, accentPreset);
-            ImGui.Dummy(new Vector2(previewW, 82f));
+            ThemePalette.DrawScenarioThumbnail(dl, previewPos, previewPos + new Vector2(previewW, 74f), selectedScenario, accentPreset);
+            ImGui.Dummy(new Vector2(previewW, 80f));
 
             ImGui.Separator();
             ImGui.Spacing();
 
-            float sliderW = MathF.Max(140f, rightW * 0.52f);
+            float sliderW = MathF.Max(140f, rightW * 0.50f);
 
             int dur = selectedScenario.DurationSeconds;
             ImGui.SetNextItemWidth(sliderW);
@@ -175,12 +190,12 @@ public sealed class TrainingView
 
             float size = selectedScenario.TargetRadius;
             ImGui.SetNextItemWidth(sliderW);
-            if (ImGui.SliderFloat("Target Radius (m)", ref size, 0.15f, 1.0f, "%.2f"))
+            if (ImGui.SliderFloat("Target Scale (m)", ref size, 0.15f, 1.0f, "%.2f"))
                 selectedScenario = selectedScenario with { TargetRadius = size };
 
             float speed = selectedScenario.TargetSpeed;
             ImGui.SetNextItemWidth(sliderW);
-            if (ImGui.SliderFloat("Target Speed (m/s)", ref speed, 0f, 12f, "%.1f"))
+            if (ImGui.SliderFloat("Move Speed (m/s)", ref speed, 0f, 12f, "%.1f"))
                 selectedScenario = selectedScenario with { TargetSpeed = speed };
 
             int count = selectedScenario.TargetCount;
@@ -190,7 +205,7 @@ public sealed class TrainingView
 
             float dist = selectedScenario.TargetDistance;
             ImGui.SetNextItemWidth(sliderW);
-            if (ImGui.SliderFloat("Distance (m)", ref dist, 8f, 24f, "%.0f"))
+            if (ImGui.SliderFloat("Distance (m)", ref dist, 8f, 25f, "%.0f"))
                 selectedScenario = selectedScenario with { TargetDistance = dist };
 
             float spawn = selectedScenario.SpawnRatePerSecond;
@@ -204,6 +219,20 @@ public sealed class TrainingView
             if (ImGui.Combo("Difficulty Tag", ref diffIdx, Difficulties, Difficulties.Length))
                 selectedScenario = selectedScenario with { Difficulty = Difficulties[diffIdx] };
 
+            int visIdx = (int)selectedScenario.VisualKind;
+            string[] visLabels = ["3D Orbs", "Tactical Bots (with HP)"];
+            ImGui.SetNextItemWidth(sliderW);
+            if (ImGui.Combo("Target Model", ref visIdx, visLabels, visLabels.Length))
+                selectedScenario = selectedScenario with { VisualKind = (TargetVisualKind)visIdx };
+
+            if (selectedScenario.VisualKind == TargetVisualKind.Bot)
+            {
+                float hp = selectedScenario.BotMaxHp;
+                ImGui.SetNextItemWidth(sliderW);
+                if (ImGui.SliderFloat("Bot Health (HP)", ref hp, 50f, 500f, "%.0f HP"))
+                    selectedScenario = selectedScenario with { BotMaxHp = MathF.Round(hp / 10f) * 10f };
+            }
+
             bool trackingMode = selectedScenario.IsTrackingMode;
             if (ImGui.Checkbox("Continuous Tracking Scoring", ref trackingMode))
                 selectedScenario = selectedScenario with { IsTrackingMode = trackingMode };
@@ -212,7 +241,7 @@ public sealed class TrainingView
             if (ImGui.Checkbox("Structured 5x3 Lattice Grid", ref latticeMode))
                 selectedScenario = selectedScenario with { UseLatticePositions = latticeMode };
 
-            ImGui.Dummy(new Vector2(0, 10f));
+            ImGui.Dummy(new Vector2(0, 8f));
             if (ThemePalette.PrimaryButton($"Launch {selectedScenario.Name}", accentPreset, new Vector2(rightW - 36f, 40f)))
             {
                 onLaunchScenario(selectedScenario);

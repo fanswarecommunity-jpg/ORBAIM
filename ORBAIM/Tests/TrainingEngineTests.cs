@@ -9,9 +9,9 @@ namespace ORBAIM.Tests;
 public sealed class TrainingEngineTests
 {
     [Fact]
-    public void StartsAllTenScenarios_WithExpectedTargetCounts()
+    public void StartsAllTwelveScenarios_WithExpectedTargetCounts()
     {
-        Assert.Equal(10, ScenarioPresets.All.Count);
+        Assert.Equal(12, ScenarioPresets.All.Count);
         var engine = new TrainingEngine();
 
         foreach (var preset in ScenarioPresets.All)
@@ -56,6 +56,68 @@ public sealed class TrainingEngineTests
         Assert.True(engine.IsCompleted);
         Assert.False(engine.IsRunning);
         Assert.True(completedFired);
+    }
+
+    [Fact]
+    public void DummyPracticeBotsTakeTrackingDamageAndRespawnAtZeroHp()
+    {
+        var engine = new TrainingEngine();
+        var dummy = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.DummyPractice) with
+        {
+            TargetSpeed = 0f,
+            BotMaxHp = 50f
+        };
+        engine.Start(dummy);
+
+        var bot = engine.ActiveTargets[0];
+        Assert.Equal(TargetVisualKind.Bot, bot.VisualKind);
+        Assert.Equal(50f, bot.Health);
+
+        // Aim at bot head for higher damage per tracking tick
+        Vector3 dir = Vector3.Normalize(TrainingEngine.GetBotHeadCenter(bot) - new Vector3(0f, 1.75f, 0f));
+        engine.YawRadians = MathF.Atan2(dir.X, -dir.Z);
+        engine.PitchRadians = MathF.Asin(dir.Y);
+
+        for (int i = 0; i < 6; i++)
+            engine.Update(0.06f, 0, 0, firePressed: false, fireHeld: true);
+
+        Assert.True(engine.Metrics.Hits >= 3);
+        Assert.True(engine.Metrics.TargetsDestroyed >= 1);
+    }
+
+    [Fact]
+    public void SniperPracticeOneTapsHeadAndTwoTapsBody()
+    {
+        var engine = new TrainingEngine();
+        var sniper = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.SniperPractice) with
+        {
+            TargetSpeed = 0f,
+            TargetCount = 2
+        };
+        engine.Start(sniper);
+
+        // Body shot deals 55 damage on 100 HP bot
+        var bodyBot = engine.ActiveTargets[0];
+        Vector3 bodyDir = Vector3.Normalize(bodyBot.Position - new Vector3(0f, 1.75f, 0f));
+        engine.YawRadians = MathF.Atan2(bodyDir.X, -bodyDir.Z);
+        engine.PitchRadians = MathF.Asin(bodyDir.Y);
+        engine.Update(0.016f, 0, 0, firePressed: true, fireHeld: false);
+        Assert.Equal(1, engine.Metrics.Hits);
+        Assert.Equal(0, engine.Metrics.TargetsDestroyed);
+        Assert.True(bodyBot.Health < 100f);
+
+        // Second body shot eliminates
+        engine.Update(0.016f, 0, 0, firePressed: true, fireHeld: false);
+        Assert.Equal(1, engine.Metrics.TargetsDestroyed);
+
+        // Headshot eliminates full-HP sniper bot immediately
+        var nextBot = engine.ActiveTargets[0];
+        Vector3 headDir = Vector3.Normalize(TrainingEngine.GetBotHeadCenter(nextBot) - new Vector3(0f, 1.75f, 0f));
+        engine.YawRadians = MathF.Atan2(headDir.X, -headDir.Z);
+        engine.PitchRadians = MathF.Asin(headDir.Y);
+        engine.Update(0.016f, 0, 0, firePressed: true, fireHeld: false);
+        Assert.True(engine.Metrics.Headshots >= 1);
+        Assert.Equal(2, engine.Metrics.TargetsDestroyed);
     }
 
     [Fact]
