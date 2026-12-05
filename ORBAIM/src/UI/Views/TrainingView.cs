@@ -18,7 +18,9 @@ public sealed class TrainingView
         string accentPreset,
         ref ScenarioConfig selectedScenario,
         IReadOnlyList<ScenarioBestSummary> scenarioBests,
-        Action<ScenarioConfig> onLaunchScenario)
+        Action<ScenarioConfig> onLaunchScenario,
+        string selectedMapId = "Auto",
+        Action<string>? onMapChanged = null)
     {
         float availW = ImGui.GetContentRegionAvail().X;
         var accent = ThemePalette.AccentPrimary(accentPreset);
@@ -29,7 +31,7 @@ public sealed class TrainingView
         ImGui.TextUnformatted("Training Scenarios");
         ImGui.PopFont();
         ImGui.TextColored(ThemePalette.TextSecondary,
-            $"Select from {ScenarioPresets.All.Count} calibrated scenarios (including Dummy & Sniper Bots) or customize parameters live.");
+            $"Select from {ScenarioPresets.All.Count} calibrated scenarios across {ArenaMapCatalog.All.Count} 3D arena maps, or customize parameters live.");
         ImGui.Spacing();
 
         for (int i = 0; i < Categories.Length; i++)
@@ -149,6 +151,7 @@ public sealed class TrainingView
         if (ImGui.BeginChild("training_inspector", new Vector2(rightW, bodyH), ImGuiChildFlags.Border))
         {
             var currentScenario = selectedScenario;
+            var resolvedMap = ArenaMapCatalog.ResolveForScenario(selectedScenario, selectedMapId);
             var p0 = ImGui.GetWindowPos();
             var dl = ImGui.GetWindowDrawList();
             ThemePalette.DrawTopAccentStripe(dl, p0, rightW, softAccent, 2f);
@@ -182,6 +185,28 @@ public sealed class TrainingView
             ImGui.Spacing();
 
             float sliderW = MathF.Max(140f, rightW * 0.50f);
+
+            // Arena Map Selector
+            var mapLabels = new string[ArenaMapCatalog.All.Count + 1];
+            mapLabels[0] = "Auto (Scenario Default)";
+            int mapIdx = 0;
+            for (int i = 0; i < ArenaMapCatalog.All.Count; i++)
+            {
+                var m = ArenaMapCatalog.All[i];
+                mapLabels[i + 1] = m.Name;
+                if (string.Equals(selectedMapId, m.Id.ToString(), StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(selectedMapId, m.Name, StringComparison.OrdinalIgnoreCase))
+                {
+                    mapIdx = i + 1;
+                }
+            }
+            ImGui.SetNextItemWidth(sliderW);
+            if (ImGui.Combo("Arena Map", ref mapIdx, mapLabels, mapLabels.Length))
+            {
+                string nextMapId = mapIdx == 0 ? "Auto" : ArenaMapCatalog.All[mapIdx - 1].Id.ToString();
+                onMapChanged?.Invoke(nextMapId);
+            }
+            ImGui.TextColored(ThemePalette.TextMuted, $"Active Environment: {resolvedMap.Name}");
 
             int dur = selectedScenario.DurationSeconds;
             ImGui.SetNextItemWidth(sliderW);

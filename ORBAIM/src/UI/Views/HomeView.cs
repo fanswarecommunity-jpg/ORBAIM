@@ -91,7 +91,7 @@ public static class HomeView
                 ImGui.Spacing();
                 ImGui.PushTextWrapPos(heroLeftW - 44f);
                 ImGui.TextColored(ThemePalette.TextSecondary,
-                    "Native OpenGL 3D training with Dummy & Sniper Bot drills, Ranked ELO from Bronze to Archnemesis (Top 100-1), Right-Click ADS, Crosshair Overlay, and Config Lab.");
+                    "Native OpenGL 3D training across 5 Arena Maps with Assault Rifle / Sniper viewmodels, Dummy & Sniper Bots, Anti-Cheat verified Ranked ELO (No Rank to Online Archnemesis Top 100 - #1), ADS, Overlay, and Config Lab.");
                 ImGui.PopTextWrapPos();
 
                 ImGui.SetCursorPosY(194f);

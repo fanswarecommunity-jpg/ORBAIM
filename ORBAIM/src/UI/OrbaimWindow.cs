@@ -15,6 +15,7 @@ using ORBAIM.Input;
 using ORBAIM.Overlay;
 using ORBAIM.Platform;
 using ORBAIM.Scenarios;
+using ORBAIM.Security;
 using ORBAIM.Storage;
 using ORBAIM.Training;
 using ORBAIM.UI.Views;
@@ -56,6 +57,7 @@ public sealed class OrbaimWindow : GameWindow
     private readonly SettingsView _settingsView;
     private readonly OverlayCoordinator _overlayCoordinator;
     private readonly AutoUpdaterService _autoUpdater = new();
+    private readonly OnlineRankService _onlineRank = new();
     private readonly AppIconHelper _iconHelper = new();
 
     private ArenaSceneRenderer? _arenaRenderer;
@@ -69,6 +71,7 @@ public sealed class OrbaimWindow : GameWindow
     private AdsFrameOutput _adsState;
     private RankedProfile _rankedProfile = new();
     private EloMatchOutcome? _lastEloOutcome;
+    private AntiCheatReport _lastAntiCheatReport = AntiCheatMonitor.CreateCleanBaseline();
 
     private List<TrainingSessionRecord> _sessions = [];
     private List<TrainingSessionRecord> _topRuns = [];
@@ -101,6 +104,7 @@ public sealed class OrbaimWindow : GameWindow
         _settingsView = new SettingsView(_settings);
         _overlayCoordinator = new OverlayCoordinator(_db, _settings.Crosshair);
         RefreshCachedData();
+        _lastAntiCheatReport = AntiCheatMonitor.CreateCleanBaseline(_db.IsRankedIntegrityValid());
         TryApplyRuntimeWindowIcon();
     }
 
@@ -155,6 +159,11 @@ public sealed class OrbaimWindow : GameWindow
         if (_settings.AutoCheckForUpdates)
         {
             _autoUpdater.CheckForUpdatesAsync();
+        }
+
+        if (_settings.OnlineRank.AutoSyncArchnemesis)
+        {
+            TriggerOnlineRefresh();
         }
 
         if (_settings.SystemTray.StartMinimizedToTray && OperatingSystem.IsWindows())
@@ -251,7 +260,17 @@ public sealed class OrbaimWindow : GameWindow
             if (_activeNav == NavSection.Play)
             {
                 float effectiveFov = AdsController.ComputeEffectiveFov(_settings.Fov, _adsState);
-                _arenaRenderer?.Render(_engine, viewW, viewH, effectiveFov, _settings.GraphicsQuality, _settings.AccentPreset);
+                var activeMap = ArenaMapCatalog.ResolveForScenario(_selectedScenario, _settings.SelectedMapId);
+                _arenaRenderer?.Render(
+                    _engine,
+                    viewW,
+                    viewH,
+                    effectiveFov,
+                    _settings.GraphicsQuality,
+                    _settings.AccentPreset,
+                    activeMap,
+                    _settings.Weapon,
+                    _adsState);
                 PlayView.RenderHudAndModals(
                     _imgui,
                     _engine,
@@ -274,7 +293,20 @@ public sealed class OrbaimWindow : GameWindow
                     onExitToTraining: ExitPlayToTraining,
                     onMinimizeWindow: HandleMinimizeButtonClicked,
                     onToggleMaximizeWindow: ToggleMaximizeWindow,
-                    onCloseWindow: HandleCloseButtonClicked);
+                    onCloseWindow: HandleCloseButtonClicked,
+                    lastAntiCheatReport: _lastAntiCheatReport,
+                    onMapChanged: mapId =>
+                    {
+                        var next = _settings with { SelectedMapId = mapId };
+                        ApplySettings(next, applyWindowGeometry: false, persist: true);
+                        _settingsView.SyncFromSaved(next);
+                    },
+                    onWeaponChanged: weapon =>
+                    {
+                        var next = _settings with { Weapon = weapon };
+                        ApplySettings(next, applyWindowGeometry: false, persist: true);
+                        _settingsView.SyncFromSaved(next);
+                    });
             }
             else
             {
@@ -464,6 +496,7 @@ public sealed class OrbaimWindow : GameWindow
             ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new NumVec2(24f, 20f));
             if (ImGui.BeginChild("##main_content", new NumVec2(contentW, bodyH), ImGuiChildFlags.None))
             {
+                var onlineSnap = _onlineRank.GetSnapshot();
                 switch (_activeNav)
                 {
                     case NavSection.Home:
@@ -489,7 +522,14 @@ public sealed class OrbaimWindow : GameWindow
                             _settings.AccentPreset,
                             ref _selectedScenario,
                             _scenarioBests,
-                            onLaunchScenario: EnterPlayReady);
+                            onLaunchScenario: EnterPlayReady,
+                            selectedMapId: _settings.SelectedMapId,
+                            onMapChanged: mapId =>
+                            {
+                                var next = _settings with { SelectedMapId = mapId };
+                                ApplySettings(next, applyWindowGeometry: false, persist: true);
+                                _settingsView.SyncFromSaved(next);
+                            });
                         break;
 
                     case NavSection.Ranked:
@@ -504,7 +544,13 @@ public sealed class OrbaimWindow : GameWindow
                             {
                                 _db.ResetRankedProfile();
                                 RefreshCachedData();
-                            });
+                                _lastAntiCheatReport = AntiCheatMonitor.CreateCleanBaseline(_db.IsRankedIntegrityValid());
+                                TriggerOnlineRefresh();
+                            },
+                            onlineSnap: onlineSnap,
+                            antiCheatReport: _lastAntiCheatReport,
+                            onRefreshOnline: TriggerOnlineRefresh,
+                            onSubmitOnline: TriggerOnlineSubmit);
                         break;
 
                     case NavSection.CrosshairOverlay:
@@ -549,7 +595,11 @@ public sealed class OrbaimWindow : GameWindow
                             _settings.AccentPreset,
                             _rankedProfile,
                             _topRuns,
-                            _scenarioBests);
+                            _scenarioBests,
+                            onlineSnap: onlineSnap,
+                            antiCheatReport: _lastAntiCheatReport,
+                            onRefreshOnline: TriggerOnlineRefresh,
+                            onSubmitOnline: TriggerOnlineSubmit);
                         break;
 
                     case NavSection.Settings:
@@ -567,7 +617,10 @@ public sealed class OrbaimWindow : GameWindow
                             onOpenOverlayTab: () => NavigateTo(NavSection.CrosshairOverlay),
                             updaterSnap: updaterSnap,
                             onCheckUpdates: () => _autoUpdater.CheckForUpdatesAsync(),
-                            onDownloadInstallUpdate: () => _autoUpdater.DownloadAndLaunchAsync(() => _pendingUiActions.Enqueue(ForceExitApplication)));
+                            onDownloadInstallUpdate: () => _autoUpdater.DownloadAndLaunchAsync(() => _pendingUiActions.Enqueue(ForceExitApplication)),
+                            antiCheatReport: _lastAntiCheatReport,
+                            rankedProfile: _rankedProfile,
+                            onRefreshOnlineBoard: TriggerOnlineRefresh);
                         break;
                 }
             }
@@ -874,14 +927,32 @@ public sealed class OrbaimWindow : GameWindow
     private void HandleSessionCompleted()
     {
         _sound.PlayComplete();
-        var (_, eloOutcome) = _db.SaveSessionWithRank(_engine.Metrics, _selectedScenario);
+        _lastAntiCheatReport = _engine.AntiCheat.EvaluateSession(
+            _engine.Metrics,
+            _selectedScenario,
+            _rawInput.GetInputAuthenticitySnapshot(),
+            _db.IsRankedIntegrityValid());
+        var (_, eloOutcome) = _db.SaveSessionWithRank(_engine.Metrics, _selectedScenario, _lastAntiCheatReport);
         _lastEloOutcome = eloOutcome;
         RefreshCachedData();
+        if (_settings.OnlineRank.AutoSyncArchnemesis)
+        {
+            TriggerOnlineRefresh();
+        }
         _playPhase = PlayPhase.Results;
         _adsController.Reset();
         _adsState = default;
         SetPlayInputCapture(false);
     }
+
+    private double ComputeAverageAccuracy()
+        => _sessions.Count > 0 ? Math.Round(_sessions.Average(s => s.AccuracyPercent), 1) : 100.0;
+
+    private void TriggerOnlineRefresh()
+        => _onlineRank.RefreshBoardAsync(_rankedProfile, ComputeAverageAccuracy(), _lastAntiCheatReport, _settings.OnlineRank);
+
+    private void TriggerOnlineSubmit()
+        => _onlineRank.SubmitStandingAsync(_rankedProfile, ComputeAverageAccuracy(), _lastAntiCheatReport, _settings.OnlineRank);
 
     private void SetPlayInputCapture(bool captured)
     {
@@ -1046,6 +1117,7 @@ public sealed class OrbaimWindow : GameWindow
     protected override void OnUnload()
     {
         _autoUpdater.Dispose();
+        _onlineRank.Dispose();
         _trayService.Dispose();
         _overlayCoordinator.Dispose();
         _rawInput.Dispose();

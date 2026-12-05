@@ -2,24 +2,33 @@ using System.Numerics;
 using ImGuiNET;
 using ORBAIM.Core;
 using ORBAIM.Graphics;
+using ORBAIM.Platform;
 using ORBAIM.Scenarios;
+using ORBAIM.Security;
 
 namespace ORBAIM.UI.Views;
 
 public sealed class LeaderboardsView
 {
     private int _filterIdx;
+    private int _tabIdx;
 
     public void Render(
         ImGuiController imgui,
         string accentPreset,
         RankedProfile rankedProfile,
         IReadOnlyList<TrainingSessionRecord> topRuns,
-        IReadOnlyList<ScenarioBestSummary> scenarioBests)
+        IReadOnlyList<ScenarioBestSummary> scenarioBests,
+        OnlineLeaderboardSnapshot? onlineSnap = null,
+        AntiCheatReport? antiCheatReport = null,
+        Action? onRefreshOnline = null,
+        Action? onSubmitOnline = null)
     {
         var softAccent = ThemePalette.AccentSoft(accentPreset);
         float availW = ImGui.GetContentRegionAvail().X;
         var rankInfo = RankCalculator.ResolveRank(rankedProfile.Elo, rankedProfile.MatchesPlayed);
+        var ac = antiCheatReport ?? AntiCheatMonitor.CreateCleanBaseline();
+        bool archEligible = rankInfo.Tier == RankTier.Archnemesis && ac.IsOnlineEligible;
 
         var filterLabels = new string[ScenarioPresets.All.Count + 1];
         filterLabels[0] = "All Scenarios";
@@ -30,16 +39,128 @@ public sealed class LeaderboardsView
 
         ImGui.BeginGroup();
         ImGui.PushFont(imgui.HeadingFont);
-        ImGui.TextUnformatted("Local Leaderboards & Ranked Records");
+        ImGui.TextUnformatted("Leaderboards & Online Archnemesis Top 100");
         ImGui.PopFont();
         ImGui.TextColored(ThemePalette.TextSecondary,
-            $"Current Rank: {rankInfo.DisplayName} ({rankedProfile.Elo:N0} ELO) · Offline SQLite personal best rankings.");
+            $"Current Rank: {rankInfo.DisplayName} ({rankedProfile.Elo:N0} ELO)  ·  Online Rank is exclusively for verified Archnemesis (#100 - #1).");
         ImGui.EndGroup();
 
-        ImGui.SameLine(MathF.Max(420f, availW - 235f));
-        ImGui.SetNextItemWidth(220f);
-        ImGui.Combo("##lb_filter", ref _filterIdx, filterLabels, filterLabels.Length);
+        if (_tabIdx == 0)
+        {
+            ImGui.SameLine(MathF.Max(420f, availW - 235f));
+            ImGui.SetNextItemWidth(220f);
+            ImGui.Combo("##lb_filter", ref _filterIdx, filterLabels, filterLabels.Length);
+        }
         ImGui.Spacing();
+
+        if (_tabIdx == 0
+                ? ThemePalette.PrimaryButton("Local Recorded Runs", accentPreset, new Vector2(188f, 30f))
+                : ThemePalette.SecondaryButton("Local Recorded Runs", new Vector2(188f, 30f)))
+        {
+            _tabIdx = 0;
+        }
+        ImGui.SameLine(0, 8f);
+        if (_tabIdx == 1
+                ? ThemePalette.PrimaryButton("Online Archnemesis (Top 100 - #1)", accentPreset, new Vector2(268f, 30f))
+                : ThemePalette.SecondaryButton("Online Archnemesis (Top 100 - #1)", new Vector2(268f, 30f)))
+        {
+            _tabIdx = 1;
+            onRefreshOnline?.Invoke();
+        }
+        ImGui.Spacing();
+
+        if (_tabIdx == 1)
+        {
+            float cardH = MathF.Max(320f, ImGui.GetContentRegionAvail().Y);
+            ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
+            if (ImGui.BeginChild("lb_online_card", new Vector2(availW, cardH), ImGuiChildFlags.Border))
+            {
+                ThemePalette.DrawTopAccentStripe(ImGui.GetWindowDrawList(), ImGui.GetWindowPos(), availW, archEligible ? ThemePalette.Amber : ThemePalette.Border, 2f);
+                ImGui.TextColored(archEligible ? ThemePalette.Amber : ThemePalette.TextMuted,
+                    archEligible
+                        ? $"ARCHEMESIS ONLINE STANDING: #{onlineSnap?.LocalOnlineStanding ?? rankInfo.ArchnemesisStanding ?? 100}"
+                        : "ARCHEMESIS EXCLUSIVE ONLINE LADDER (2,500+ ELO & ANTI-CHEAT VERIFIED REQUIRED)");
+
+                ImGui.TextColored(ThemePalette.TextSecondary,
+                    onlineSnap?.StatusMessage ?? "Sync to load verified Archnemesis Top 100 - #1 standings.");
+                ImGui.Spacing();
+
+                if (ThemePalette.SecondaryButton("Refresh Board", new Vector2(142f, 30f)))
+                    onRefreshOnline?.Invoke();
+                if (archEligible)
+                {
+                    ImGui.SameLine(0, 8f);
+                    if (ThemePalette.PrimaryButton("Submit / Claim Top 100 Spot", accentPreset, new Vector2(228f, 30f)))
+                        onSubmitOnline?.Invoke();
+                }
+                ImGui.Spacing();
+
+                var entries = onlineSnap?.Entries ?? [];
+                if (entries.Count == 0)
+                {
+                    ImGui.TextColored(ThemePalette.TextSecondary,
+                        archEligible
+                            ? "No verified entries in remote snapshot yet. Click 'Submit / Claim Top 100 Spot' to publish your verified Archnemesis score."
+                            : "Lower tiers (No Rank through Nemesis) compete locally. Reach Archnemesis (2,500+ ELO) with clean telemetry to enter Top 100 - #1.");
+                }
+                else
+                {
+                    const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.ScrollY;
+                    if (ImGui.BeginTable("lb_online_table", 7, flags, new Vector2(availW - 34f, cardH - 134f)))
+                    {
+                        ImGui.TableSetupScrollFreeze(0, 1);
+                        ImGui.TableSetupColumn("Standing", ImGuiTableColumnFlags.WidthFixed, 86f);
+                        ImGui.TableSetupColumn("Player", ImGuiTableColumnFlags.WidthStretch, 1.35f);
+                        ImGui.TableSetupColumn("ELO", ImGuiTableColumnFlags.WidthStretch, 0.8f);
+                        ImGui.TableSetupColumn("Peak ELO", ImGuiTableColumnFlags.WidthStretch, 0.8f);
+                        ImGui.TableSetupColumn("Avg Acc", ImGuiTableColumnFlags.WidthStretch, 0.75f);
+                        ImGui.TableSetupColumn("Matches", ImGuiTableColumnFlags.WidthStretch, 0.7f);
+                        ImGui.TableSetupColumn("Anti-Cheat", ImGuiTableColumnFlags.WidthStretch, 0.9f);
+                        ImGui.TableHeadersRow();
+
+                        foreach (var e in entries)
+                        {
+                            ImGui.TableNextRow();
+                            ImGui.TableNextColumn();
+                            ImGui.PushFont(imgui.MonoFont);
+                            ImGui.TextColored(e.Standing == 1 ? ThemePalette.Amber : softAccent, $"#{e.Standing}");
+                            ImGui.PopFont();
+
+                            ImGui.TableNextColumn();
+                            ImGui.TextColored(e.IsLocalPlayer ? ThemePalette.Emerald : ThemePalette.TextPrimary,
+                                e.IsLocalPlayer ? $"{e.PlayerHandle} (You)" : e.PlayerHandle);
+
+                            ImGui.TableNextColumn();
+                            ImGui.PushFont(imgui.MonoFont);
+                            ImGui.TextColored(ThemePalette.Amber, $"{e.Elo:N0}");
+                            ImGui.PopFont();
+
+                            ImGui.TableNextColumn();
+                            ImGui.PushFont(imgui.MonoFont);
+                            ImGui.TextUnformatted($"{e.PeakElo:N0}");
+                            ImGui.PopFont();
+
+                            ImGui.TableNextColumn();
+                            ImGui.PushFont(imgui.MonoFont);
+                            ImGui.TextUnformatted($"{e.AvgAccuracy:F1}%");
+                            ImGui.PopFont();
+
+                            ImGui.TableNextColumn();
+                            ImGui.PushFont(imgui.MonoFont);
+                            ImGui.TextUnformatted($"{e.MatchesPlayed:N0}");
+                            ImGui.PopFont();
+
+                            ImGui.TableNextColumn();
+                            ImGui.TextColored(ThemePalette.Emerald, e.AntiCheatBadge);
+                        }
+                        ImGui.EndTable();
+                    }
+                }
+            }
+            ImGui.EndChild();
+            ImGui.PopStyleColor();
+            return;
+        }
 
         if (scenarioBests.Count > 0)
         {
@@ -94,18 +215,19 @@ public sealed class LeaderboardsView
             else
             {
                 const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.ScrollY;
-                if (ImGui.BeginTable("lb_table", 9, flags, new Vector2(availW - 34f, tableCardH - 64f)))
+                if (ImGui.BeginTable("lb_table", 10, flags, new Vector2(availW - 34f, tableCardH - 64f)))
                 {
                     ImGui.TableSetupScrollFreeze(0, 1);
                     ImGui.TableSetupColumn("Pos", ImGuiTableColumnFlags.WidthFixed, 54f);
-                    ImGui.TableSetupColumn("Scenario", ImGuiTableColumnFlags.WidthStretch, 1.4f);
-                    ImGui.TableSetupColumn("Difficulty", ImGuiTableColumnFlags.WidthStretch, 0.8f);
-                    ImGui.TableSetupColumn("Score", ImGuiTableColumnFlags.WidthStretch, 0.85f);
-                    ImGui.TableSetupColumn("Accuracy", ImGuiTableColumnFlags.WidthStretch, 0.8f);
-                    ImGui.TableSetupColumn("Reaction", ImGuiTableColumnFlags.WidthStretch, 0.8f);
-                    ImGui.TableSetupColumn("HPM", ImGuiTableColumnFlags.WidthStretch, 0.7f);
-                    ImGui.TableSetupColumn("Rank", ImGuiTableColumnFlags.WidthStretch, 1.1f);
-                    ImGui.TableSetupColumn("Recorded", ImGuiTableColumnFlags.WidthStretch, 0.9f);
+                    ImGui.TableSetupColumn("Scenario", ImGuiTableColumnFlags.WidthStretch, 1.35f);
+                    ImGui.TableSetupColumn("Difficulty", ImGuiTableColumnFlags.WidthStretch, 0.75f);
+                    ImGui.TableSetupColumn("Score", ImGuiTableColumnFlags.WidthStretch, 0.8f);
+                    ImGui.TableSetupColumn("Accuracy", ImGuiTableColumnFlags.WidthStretch, 0.75f);
+                    ImGui.TableSetupColumn("Reaction", ImGuiTableColumnFlags.WidthStretch, 0.75f);
+                    ImGui.TableSetupColumn("HPM", ImGuiTableColumnFlags.WidthStretch, 0.65f);
+                    ImGui.TableSetupColumn("Rank", ImGuiTableColumnFlags.WidthStretch, 1.05f);
+                    ImGui.TableSetupColumn("Anti-Cheat", ImGuiTableColumnFlags.WidthStretch, 0.8f);
+                    ImGui.TableSetupColumn("Recorded", ImGuiTableColumnFlags.WidthStretch, 0.85f);
                     ImGui.TableHeadersRow();
 
                     for (int i = 0; i < filteredRuns.Count; i++)
@@ -153,6 +275,11 @@ public sealed class LeaderboardsView
 
                         ImGui.TableNextColumn();
                         ImGui.TextUnformatted(string.IsNullOrWhiteSpace(run.RankLabel) ? "No Rank" : run.RankLabel);
+
+                        ImGui.TableNextColumn();
+                        string acBadge = string.IsNullOrWhiteSpace(run.AntiCheatStatus) ? "Verified" : run.AntiCheatStatus;
+                        Vector4 acCol = acBadge == "Verified" ? ThemePalette.Emerald : (acBadge == "Flagged" ? ThemePalette.Rose : ThemePalette.Amber);
+                        ImGui.TextColored(acCol, acBadge);
 
                         ImGui.TableNextColumn();
                         string date = DateTime.TryParse(run.CreatedAtUtc, out var dt) ? dt.ToLocalTime().ToString("yyyy-MM-dd") : run.CreatedAtUtc;

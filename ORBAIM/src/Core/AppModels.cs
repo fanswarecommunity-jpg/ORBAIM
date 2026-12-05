@@ -65,6 +65,27 @@ public enum CloseButtonBehavior
     ExitApplication
 }
 
+public enum TrainingWeaponKind
+{
+    None = 0,
+    AssaultRifle = 1,
+    Sniper = 2
+}
+
+public sealed record WeaponViewmodelSettings
+{
+    public bool ShowWeapon { get; init; } = true;
+    public TrainingWeaponKind WeaponKind { get; init; } = TrainingWeaponKind.AssaultRifle;
+    public bool LeftHanded { get; init; } = false;
+}
+
+public sealed record OnlineRankSettings
+{
+    public string PlayerHandle { get; init; } = "ORBAIM_Player";
+    public string LeaderboardEndpointUrl { get; init; } = string.Empty;
+    public bool AutoSyncArchnemesis { get; init; } = true;
+}
+
 public sealed record AdsSettings
 {
     public bool Enabled { get; init; } = true;
@@ -95,9 +116,12 @@ public sealed record UserSettings
     public float MasterVolume { get; init; } = 0.65f;
     public string AccentPreset { get; init; } = "Indigo";
     public bool AutoCheckForUpdates { get; init; } = true;
+    public string SelectedMapId { get; init; } = "Auto";
     public CrosshairSettings Crosshair { get; init; } = new();
     public AdsSettings Ads { get; init; } = new();
+    public WeaponViewmodelSettings Weapon { get; init; } = new();
     public SystemTraySettings SystemTray { get; init; } = new();
+    public OnlineRankSettings OnlineRank { get; init; } = new();
 }
 
 public sealed record TrainingSessionRecord(
@@ -117,7 +141,8 @@ public sealed record TrainingSessionRecord(
     int EloBefore = 0,
     int EloAfter = 0,
     int EloDelta = 0,
-    string RankLabel = "No Rank");
+    string RankLabel = "No Rank",
+    string AntiCheatStatus = "Verified");
 
 public sealed record ScenarioBestSummary(
     string ScenarioId,

@@ -47,6 +47,27 @@ public sealed class ArenaSceneRenderer : IDisposable
         float fovDegrees,
         string graphicsQuality,
         string accentPreset)
+        => Render(
+            engine,
+            width,
+            height,
+            fovDegrees,
+            graphicsQuality,
+            accentPreset,
+            ArenaMapCatalog.All[0],
+            new WeaponViewmodelSettings(),
+            default);
+
+    public void Render(
+        TrainingEngine engine,
+        int width,
+        int height,
+        float fovDegrees,
+        string graphicsQuality,
+        string accentPreset,
+        ArenaMapDefinition map,
+        WeaponViewmodelSettings weaponSettings,
+        AdsFrameOutput adsState)
     {
         GL.Enable(EnableCap.DepthTest);
         GL.Enable(EnableCap.CullFace);
@@ -57,25 +78,26 @@ public sealed class ArenaSceneRenderer : IDisposable
         var lookDir = engine.GetLookDirection();
         var view = Matrix4.LookAt(camPos, camPos + lookDir, Vector3.UnitY);
 
-        Vector3 gridAccent = accentPreset switch
+        Vector3 userAccent = accentPreset switch
         {
             "Blue" => new Vector3(0.23f, 0.51f, 0.96f),
             "Violet" => new Vector3(0.55f, 0.36f, 0.96f),
             _ => new Vector3(0.39f, 0.40f, 0.95f)
         };
+        Vector3 gridAccent = map.UseAccentOverride ? map.AccentOverride : userAccent;
 
         // 1. Tactical Arena Floor
         _arenaShader.Use();
         _arenaShader.SetMatrix4("uModel", Matrix4.Identity);
         _arenaShader.SetMatrix4("uView", view);
         _arenaShader.SetMatrix4("uProjection", proj);
-        _arenaShader.SetVector3("uSurfaceColor", new Vector3(0.06f, 0.08f, 0.12f));
+        _arenaShader.SetVector3("uSurfaceColor", map.FloorColor);
         _arenaShader.SetVector3("uGridColor", gridAccent);
-        _arenaShader.SetFloat("uGridScale", 0.5f);
+        _arenaShader.SetFloat("uGridScale", map.GridScale);
         _arenaShader.SetVector3("uCameraPos", camPos);
         _floorMesh.Draw();
 
-        // 2. Tactical Backdrop Wall & Architectural Pillars (Medium / High quality)
+        // 2. Map-Specific Architecture (Medium / High quality; target lane stays completely clear)
         _targetShader.Use();
         _targetShader.SetMatrix4("uView", view);
         _targetShader.SetMatrix4("uProjection", proj);
@@ -84,38 +106,8 @@ public sealed class ArenaSceneRenderer : IDisposable
 
         if (!string.Equals(graphicsQuality, "Low", StringComparison.OrdinalIgnoreCase))
         {
-            var wallModel = Matrix4.CreateScale(26f, 8f, 0.5f) * Matrix4.CreateTranslation(0f, 4f, -26.5f);
-            _targetShader.SetMatrix4("uModel", wallModel);
-            _targetShader.SetVector3("uBaseColor", new Vector3(0.09f, 0.11f, 0.16f));
-            _targetShader.SetVector3("uEmissiveColor", gridAccent * 0.35f);
-            _targetShader.SetFloat("uHitFlash", 0f);
-            _boxMesh.Draw();
-
-            foreach (var p in Pillars)
-            {
-                var pModel = Matrix4.CreateScale(p.Scale) * Matrix4.CreateTranslation(p.Position);
-                _targetShader.SetMatrix4("uModel", pModel);
-                _targetShader.SetVector3("uBaseColor", new Vector3(0.08f, 0.10f, 0.15f));
-                _targetShader.SetVector3("uEmissiveColor", gridAccent * 0.2f);
-                _targetShader.SetFloat("uHitFlash", 0f);
-                _boxMesh.Draw();
-
-                if (string.Equals(graphicsQuality, "High", StringComparison.OrdinalIgnoreCase))
-                {
-                    var stripOffset = p.StripSideSign == 0f
-                        ? new Vector3(0f, 0f, 0.47f)
-                        : new Vector3(p.StripSideSign * 0.46f, 0f, 0f);
-                    var stripScale = p.StripSideSign == 0f
-                        ? new Vector3(0.09f, 5.2f, 0.05f)
-                        : new Vector3(0.05f, 5.2f, 0.09f);
-                    var stripModel = Matrix4.CreateScale(stripScale) * Matrix4.CreateTranslation(p.Position + stripOffset);
-                    _targetShader.SetMatrix4("uModel", stripModel);
-                    _targetShader.SetVector3("uBaseColor", new Vector3(0.75f, 0.80f, 1.0f));
-                    _targetShader.SetVector3("uEmissiveColor", gridAccent);
-                    _targetShader.SetFloat("uHitFlash", 0.65f);
-                    _boxMesh.Draw();
-                }
-            }
+            bool isHigh = string.Equals(graphicsQuality, "High", StringComparison.OrdinalIgnoreCase);
+            RenderMapEnvironment(map, gridAccent, isHigh);
         }
 
         // 3. Composite 3D Targets (Orbs + Humanoid Tactical Bots)
@@ -167,7 +159,258 @@ public sealed class ArenaSceneRenderer : IDisposable
             _boxMesh.Draw();
         }
 
+        // 5. First-Person 3D Weapon Viewmodel (Assault Rifle / Sniper Rifle)
+        if (weaponSettings.ShowWeapon && weaponSettings.WeaponKind != TrainingWeaponKind.None)
+        {
+            DrawWeaponViewmodel(engine, aspect, weaponSettings, adsState, gridAccent);
+        }
+
         GL.Disable(EnableCap.CullFace);
+    }
+
+    private void DrawBoxPart(Vector3 pos, Vector3 scale, Vector3 baseColor, Vector3 emissive, float flash = 0f)
+    {
+        _targetShader.SetMatrix4("uModel", Matrix4.CreateScale(scale) * Matrix4.CreateTranslation(pos));
+        _targetShader.SetVector3("uBaseColor", baseColor);
+        _targetShader.SetVector3("uEmissiveColor", emissive);
+        _targetShader.SetFloat("uHitFlash", flash);
+        _boxMesh.Draw();
+    }
+
+    private void RenderMapEnvironment(ArenaMapDefinition map, Vector3 gridAccent, bool isHigh)
+    {
+        switch (map.Id)
+        {
+            case ArenaMapId.CobaltBunker:
+                // Heavy armored range wall & recessed blast doors
+                DrawBoxPart(new Vector3(0f, 4.5f, -29.0f), new Vector3(32f, 9f, 0.8f), map.WallColor, gridAccent * 0.25f);
+                DrawBoxPart(new Vector3(0f, 8.6f, -15.0f), new Vector3(26f, 0.7f, 1.4f), map.WallColor * 1.1f, gridAccent * 0.35f);
+                DrawBoxPart(new Vector3(0f, 8.6f, -24.0f), new Vector3(26f, 0.7f, 1.4f), map.WallColor * 1.1f, gridAccent * 0.35f);
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    DrawBoxPart(new Vector3(side * 12.8f, 4.3f, -15.0f), new Vector3(1.1f, 8.6f, 1.6f), map.WallColor, gridAccent * 0.3f);
+                    DrawBoxPart(new Vector3(side * 12.8f, 4.3f, -24.0f), new Vector3(1.1f, 8.6f, 1.6f), map.WallColor, gridAccent * 0.3f);
+                    // Side concrete barriers & supply crates outside target lane
+                    DrawBoxPart(new Vector3(side * 11.4f, 0.9f, -9.0f), new Vector3(1.8f, 1.8f, 3.2f), map.WallColor * 1.15f, gridAccent * 0.2f);
+                    DrawBoxPart(new Vector3(side * 12.2f, 0.7f, -19.5f), new Vector3(1.5f, 1.4f, 2.0f), map.WallColor * 1.25f, gridAccent * 0.2f);
+                    if (isHigh)
+                    {
+                        DrawBoxPart(new Vector3(side * 12.1f, 4.3f, -15.0f), new Vector3(0.08f, 7.2f, 0.15f), new Vector3(0.8f, 0.95f, 1f), gridAccent, 0.7f);
+                        DrawBoxPart(new Vector3(side * 12.1f, 4.3f, -24.0f), new Vector3(0.08f, 7.2f, 0.15f), new Vector3(0.8f, 0.95f, 1f), gridAccent, 0.7f);
+                    }
+                }
+                break;
+
+            case ArenaMapId.HeliosOverpass:
+                // Open skyline overpass deck: low guardrails, horizon towers, & suspended steel trusses
+                DrawBoxPart(new Vector3(0f, 0.65f, -28.5f), new Vector3(34f, 1.3f, 0.9f), map.WallColor, gridAccent * 0.55f);
+                DrawBoxPart(new Vector3(0f, 1.45f, -28.5f), new Vector3(34f, 0.14f, 0.25f), new Vector3(1f, 0.85f, 0.55f), gridAccent, 0.65f);
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    DrawBoxPart(new Vector3(side * 13.5f, 0.65f, -14f), new Vector3(0.6f, 1.3f, 28f), map.WallColor, gridAccent * 0.35f);
+                    // Horizon industrial towers far behind target wall
+                    DrawBoxPart(new Vector3(side * 11.5f, 6.5f, -31.5f), new Vector3(2.8f, 13f, 2.8f), map.WallColor * 0.9f, gridAccent * 0.25f);
+                    DrawBoxPart(new Vector3(side * 5.8f, 8.2f, -33.5f), new Vector3(2.2f, 16.4f, 2.2f), map.WallColor * 0.8f, gridAccent * 0.22f);
+                    // Overhead gantry arms
+                    DrawBoxPart(new Vector3(side * 12.8f, 5.2f, -18f), new Vector3(0.8f, 10.4f, 0.8f), map.WallColor * 1.1f, gridAccent * 0.3f);
+                    if (isHigh)
+                    {
+                        DrawBoxPart(new Vector3(side * 11.5f, 12.5f, -30.0f), new Vector3(2.2f, 0.18f, 0.12f), new Vector3(1f, 0.85f, 0.5f), gridAccent, 0.8f);
+                        DrawBoxPart(new Vector3(side * 12.8f, 7.6f, -18f), new Vector3(0.10f, 4.0f, 0.10f), new Vector3(1f, 0.85f, 0.5f), gridAccent, 0.7f);
+                    }
+                }
+                DrawBoxPart(new Vector3(0f, 10.0f, -18f), new Vector3(26.4f, 0.55f, 0.8f), map.WallColor, gridAccent * 0.45f);
+                break;
+
+            case ArenaMapId.CyberRange:
+                // Holo-grid canyon with floating prism frames and glowing floor rails
+                DrawBoxPart(new Vector3(0f, 4.4f, -29.5f), new Vector3(30f, 8.8f, 0.35f), map.WallColor * 0.8f, gridAccent * 0.45f);
+                DrawBoxPart(new Vector3(0f, 8.7f, -29.3f), new Vector3(28f, 0.18f, 0.2f), new Vector3(0.75f, 1f, 0.95f), gridAccent, 0.75f);
+                for (int i = 0; i < 3; i++)
+                {
+                    float zDepth = -9f - i * 8f;
+                    float spanX = 11.4f + i * 1.1f;
+                    for (int side = -1; side <= 1; side += 2)
+                    {
+                        DrawBoxPart(new Vector3(side * spanX, 3.8f, zDepth), new Vector3(0.35f, 7.6f, 0.35f), map.WallColor, gridAccent * 0.85f, isHigh ? 0.45f : 0f);
+                        DrawBoxPart(new Vector3(side * (spanX - 0.5f), 0.12f, zDepth), new Vector3(1.4f, 0.24f, 4.5f), map.WallColor, gridAccent * 0.65f, 0.35f);
+                    }
+                    if (isHigh)
+                    {
+                        DrawBoxPart(new Vector3(0f, 7.6f, zDepth), new Vector3(spanX * 2f, 0.14f, 0.14f), new Vector3(0.6f, 1f, 0.9f), gridAccent, 0.75f);
+                    }
+                }
+                break;
+
+            case ArenaMapId.MonolithCourtyard:
+                // Brutalist stepped temple walls & crimson-accented monolith columns
+                DrawBoxPart(new Vector3(0f, 4.8f, -28.0f), new Vector3(28f, 9.6f, 0.8f), map.WallColor, gridAccent * 0.22f);
+                DrawBoxPart(new Vector3(0f, 0.55f, -26.8f), new Vector3(24f, 1.1f, 1.8f), map.WallColor * 1.12f, gridAccent * 0.18f);
+                float[] colZ = [-10f, -17f, -24f];
+                foreach (float cz in colZ)
+                {
+                    for (int side = -1; side <= 1; side += 2)
+                    {
+                        float cx = side * 11.8f;
+                        DrawBoxPart(new Vector3(cx, 4.2f, cz), new Vector3(1.6f, 8.4f, 1.6f), map.WallColor * 1.08f, gridAccent * 0.22f);
+                        DrawBoxPart(new Vector3(cx, 0.5f, cz), new Vector3(2.2f, 1.0f, 2.2f), map.WallColor * 1.18f, gridAccent * 0.18f);
+                        if (isHigh)
+                        {
+                            DrawBoxPart(new Vector3(cx - side * 0.83f, 4.5f, cz), new Vector3(0.08f, 6.2f, 0.22f), new Vector3(1f, 0.7f, 0.75f), gridAccent, 0.75f);
+                        }
+                    }
+                }
+                if (isHigh)
+                {
+                    DrawBoxPart(new Vector3(0f, 7.2f, -27.4f), new Vector3(12f, 0.22f, 0.2f), new Vector3(1f, 0.72f, 0.78f), gridAccent, 0.7f);
+                }
+                break;
+
+            default:
+                // Obsidian Grid (Classic Default)
+                DrawBoxPart(new Vector3(0f, 4f, -26.5f), new Vector3(26f, 8f, 0.5f), map.WallColor, gridAccent * 0.35f);
+                foreach (var p in Pillars)
+                {
+                    DrawBoxPart(p.Position, p.Scale, new Vector3(0.08f, 0.10f, 0.15f), gridAccent * 0.2f);
+                    if (isHigh)
+                    {
+                        var stripOffset = p.StripSideSign == 0f
+                            ? new Vector3(0f, 0f, 0.47f)
+                            : new Vector3(p.StripSideSign * 0.46f, 0f, 0f);
+                        var stripScale = p.StripSideSign == 0f
+                            ? new Vector3(0.09f, 5.2f, 0.05f)
+                            : new Vector3(0.05f, 5.2f, 0.09f);
+                        DrawBoxPart(p.Position + stripOffset, stripScale, new Vector3(0.75f, 0.80f, 1.0f), gridAccent, 0.65f);
+                    }
+                }
+                break;
+        }
+    }
+
+    private void DrawWeaponViewmodel(
+        TrainingEngine engine,
+        float aspect,
+        WeaponViewmodelSettings weaponSettings,
+        AdsFrameOutput adsState,
+        Vector3 gridAccent)
+    {
+        GL.Clear(ClearBufferMask.DepthBufferBit);
+        GL.Disable(EnableCap.CullFace);
+
+        var vmProj = Matrix4.CreatePerspectiveFieldOfView(MathHelper.DegreesToRadians(60f), aspect, 0.04f, 12f);
+        _targetShader.Use();
+        _targetShader.SetMatrix4("uView", Matrix4.Identity);
+        _targetShader.SetMatrix4("uProjection", vmProj);
+        _targetShader.SetVector3("uCameraPos", Vector3.Zero);
+        _targetShader.SetVector3("uLightDir", new Vector3(-0.3f, -0.75f, -0.6f));
+
+        float mirrorX = weaponSettings.LeftHanded ? -1f : 1f;
+        float ads = Math.Clamp(adsState.BlendFactor, 0f, 1f);
+        float swayScale = 1f - ads * 0.72f;
+        float t = engine.AmbientTimeSeconds;
+        float swayX = MathF.Sin(t * 1.9f) * 0.0045f * swayScale;
+        float swayY = MathF.Cos(t * 3.1f) * 0.0030f * swayScale;
+
+        bool isSniper = weaponSettings.WeaponKind == TrainingWeaponKind.Sniper;
+        float recoilMax = isSniper ? 0.28f : (engine.ActiveConfig.IsTrackingMode ? 0.085f : 0.14f);
+        float recoilProgress = Math.Clamp(engine.WeaponRecoilTimer / MathF.Max(0.01f, recoilMax), 0f, 1f);
+        float kickZ = recoilProgress * (isSniper ? 0.085f : 0.038f);
+        float kickPitch = recoilProgress * (isSniper ? 0.11f : 0.042f);
+
+        // Hipfire -> ADS root transform in camera view space (-Z is forward)
+        Vector3 hipOffset = isSniper
+            ? new Vector3(0.28f * mirrorX, -0.23f, -0.54f)
+            : new Vector3(0.26f * mirrorX, -0.21f, -0.52f);
+        Vector3 adsOffset = isSniper
+            ? new Vector3(0.02f * mirrorX, -0.175f, -0.44f)
+            : new Vector3(0.03f * mirrorX, -0.135f, -0.42f);
+
+        Vector3 rootPos = Vector3.Lerp(hipOffset, adsOffset, ads) + new Vector3(swayX, swayY, kickZ);
+        float hipCant = -0.05f * mirrorX * (1f - ads);
+        var rootMat =
+            Matrix4.CreateRotationX(kickPitch) *
+            Matrix4.CreateRotationY(hipCant) *
+            Matrix4.CreateTranslation(rootPos);
+
+        void DrawPart(Vector3 localPos, Vector3 localScale, Vector3 color, Vector3 emissive, float flash = 0f, float rotX = 0f)
+        {
+            Vector3 p = new(localPos.X * mirrorX, localPos.Y, localPos.Z);
+            var local =
+                Matrix4.CreateScale(localScale) *
+                (rotX != 0f ? Matrix4.CreateRotationX(rotX) : Matrix4.Identity) *
+                Matrix4.CreateTranslation(p);
+            _targetShader.SetMatrix4("uModel", local * rootMat);
+            _targetShader.SetVector3("uBaseColor", color);
+            _targetShader.SetVector3("uEmissiveColor", emissive);
+            _targetShader.SetFloat("uHitFlash", flash);
+            _boxMesh.Draw();
+        }
+
+        void DrawSpherePart(Vector3 localPos, Vector3 localScale, Vector3 color, Vector3 emissive, float flash = 0f)
+        {
+            Vector3 p = new(localPos.X * mirrorX, localPos.Y, localPos.Z);
+            var local = Matrix4.CreateScale(localScale) * Matrix4.CreateTranslation(p);
+            _targetShader.SetMatrix4("uModel", local * rootMat);
+            _targetShader.SetVector3("uBaseColor", color);
+            _targetShader.SetVector3("uEmissiveColor", emissive);
+            _targetShader.SetFloat("uHitFlash", flash);
+            _sphereMesh.Draw();
+        }
+
+        Vector3 receiverDark = new(0.11f, 0.13f, 0.18f);
+        Vector3 polymerSlate = new(0.16f, 0.19f, 0.25f);
+        Vector3 barrelSteel = new(0.24f, 0.28f, 0.35f);
+        Vector3 opticGlass = new(0.22f, 0.78f, 0.98f);
+
+        if (isSniper)
+        {
+            // Precision Bolt-Action Sniper Rifle
+            DrawPart(new Vector3(0f, -0.010f, 0.04f), new Vector3(0.056f, 0.072f, 0.36f), receiverDark, gridAccent * 0.22f); // Receiver
+            DrawPart(new Vector3(0f, -0.032f, 0.25f), new Vector3(0.044f, 0.090f, 0.18f), polymerSlate, gridAccent * 0.12f); // Stock body
+            DrawPart(new Vector3(0f, -0.035f, -0.18f), new Vector3(0.050f, 0.048f, 0.24f), polymerSlate, gridAccent * 0.18f); // Forend chassis
+            DrawPart(new Vector3(0f, -0.088f, 0.01f), new Vector3(0.036f, 0.090f, 0.072f), receiverDark, gridAccent * 0.10f); // Box mag
+            DrawPart(new Vector3(0f, -0.095f, 0.14f), new Vector3(0.034f, 0.095f, 0.045f), polymerSlate, gridAccent * 0.10f, rotX: 0.28f); // Grip
+            DrawPart(new Vector3(0f, 0.004f, -0.45f), new Vector3(0.024f, 0.024f, 0.48f), barrelSteel, gridAccent * 0.14f); // Long fluted barrel
+            DrawPart(new Vector3(0f, 0.004f, -0.71f), new Vector3(0.038f, 0.038f, 0.085f), receiverDark, gridAccent * 0.45f); // Muzzle brake / suppressor collar
+            // Bolt handle assembly (animates back cleanly during recoil)
+            float boltPull = MathF.Sin(recoilProgress * MathF.PI) * 0.055f;
+            DrawPart(new Vector3(0.042f, 0.012f, 0.05f + boltPull), new Vector3(0.046f, 0.014f, 0.018f), barrelSteel, gridAccent * 0.25f);
+            DrawSpherePart(new Vector3(0.068f, 0.005f, 0.05f + boltPull), new Vector3(0.015f, 0.015f, 0.015f), barrelSteel, gridAccent * 0.35f);
+            // Elevated tactical scope mount & multi-stage optical scope
+            DrawPart(new Vector3(0f, 0.038f, 0.02f), new Vector3(0.032f, 0.024f, 0.20f), receiverDark, gridAccent * 0.28f);
+            DrawPart(new Vector3(0f, 0.066f, -0.03f), new Vector3(0.044f, 0.044f, 0.26f), new Vector3(0.09f, 0.11f, 0.15f), gridAccent * 0.32f);
+            DrawPart(new Vector3(0f, 0.066f, -0.17f), new Vector3(0.058f, 0.058f, 0.075f), new Vector3(0.09f, 0.11f, 0.15f), gridAccent * 0.38f);
+            DrawPart(new Vector3(0f, 0.066f, 0.10f), new Vector3(0.052f, 0.052f, 0.045f), receiverDark, gridAccent * 0.30f);
+            DrawSpherePart(new Vector3(0f, 0.066f, 0.122f), new Vector3(0.020f, 0.020f, 0.008f), opticGlass, gridAccent * 1.4f, 0.45f);
+            // Muzzle flash on shot
+            if (recoilProgress > 0.72f)
+            {
+                DrawSpherePart(new Vector3(0f, 0.004f, -0.78f), new Vector3(0.065f, 0.065f, 0.11f), new Vector3(1.0f, 0.88f, 0.55f), gridAccent * 1.8f, 1.0f);
+            }
+        }
+        else
+        {
+            // Modular Esports Assault Rifle
+            DrawPart(new Vector3(0f, -0.008f, 0.03f), new Vector3(0.054f, 0.068f, 0.30f), receiverDark, gridAccent * 0.24f); // Upper + lower receiver
+            DrawPart(new Vector3(0f, -0.004f, -0.22f), new Vector3(0.046f, 0.052f, 0.24f), polymerSlate, gridAccent * 0.32f); // M-LOK handguard
+            DrawPart(new Vector3(0f, 0.002f, -0.40f), new Vector3(0.022f, 0.022f, 0.18f), barrelSteel, gridAccent * 0.16f); // Barrel
+            DrawPart(new Vector3(0f, 0.002f, -0.49f), new Vector3(0.032f, 0.032f, 0.055f), receiverDark, gridAccent * 0.50f); // Compensator
+            DrawPart(new Vector3(0f, 0.022f, -0.18f), new Vector3(0.007f, 0.008f, 0.26f), new Vector3(0.75f, 0.88f, 1f), gridAccent * 1.25f, 0.55f); // Accent rail strip
+            DrawPart(new Vector3(0f, -0.022f, 0.23f), new Vector3(0.042f, 0.082f, 0.16f), polymerSlate, gridAccent * 0.12f); // Buttstock
+            DrawPart(new Vector3(0f, -0.095f, -0.02f), new Vector3(0.032f, 0.115f, 0.058f), polymerSlate, gridAccent * 0.15f, rotX: -0.20f); // Angled magazine
+            DrawPart(new Vector3(0f, -0.088f, 0.12f), new Vector3(0.032f, 0.090f, 0.042f), receiverDark, gridAccent * 0.10f, rotX: 0.26f); // Pistol grip
+            // Holographic Reflex Sight
+            DrawPart(new Vector3(0f, 0.044f, 0.01f), new Vector3(0.044f, 0.034f, 0.082f), receiverDark, gridAccent * 0.45f);
+            DrawPart(new Vector3(-0.020f, 0.062f, 0.01f), new Vector3(0.006f, 0.028f, 0.068f), polymerSlate, gridAccent * 0.4f);
+            DrawPart(new Vector3(0.020f, 0.062f, 0.01f), new Vector3(0.006f, 0.028f, 0.068f), polymerSlate, gridAccent * 0.4f);
+            DrawPart(new Vector3(0f, 0.075f, 0.01f), new Vector3(0.044f, 0.006f, 0.068f), polymerSlate, gridAccent * 0.4f);
+            DrawSpherePart(new Vector3(0f, 0.060f, 0.01f), new Vector3(0.0045f, 0.0045f, 0.0045f), opticGlass, gridAccent * 1.8f, 0.9f);
+            // Muzzle flash
+            if (recoilProgress > 0.62f)
+            {
+                DrawSpherePart(new Vector3(0f, 0.002f, -0.54f), new Vector3(0.052f, 0.052f, 0.085f), new Vector3(1.0f, 0.88f, 0.55f), gridAccent * 1.8f, 1.0f);
+            }
+        }
     }
 
     private void DrawTacticalBot(TargetEntity target, float hpRatio, Vector3 gridAccent)

@@ -36,6 +36,10 @@ public sealed class RawInputManager : IDisposable
     private bool _xButton2JustPressed;
     private bool _isRegistered;
     private bool _captureEnabled;
+    private long _hardwareMoveEvents;
+    private long _injectedMoveEvents;
+    private long _hardwareLeftClicks;
+    private long _injectedLeftClicks;
 
     private IntPtr _hwnd;
     private IntPtr _prevWndProc;
@@ -157,14 +161,29 @@ public sealed class RawInputManager : IDisposable
         RAWINPUT* raw = (RAWINPUT*)buffer;
         if (raw->header.dwType == RIM_TYPEMOUSE)
         {
-            Interlocked.Add(ref _accumulatedDeltaX, raw->mouse.lLastX);
-            Interlocked.Add(ref _accumulatedDeltaY, raw->mouse.lLastY);
+            bool isHardwareDevice = raw->header.hDevice != IntPtr.Zero;
+            int dx = raw->mouse.lLastX;
+            int dy = raw->mouse.lLastY;
+            if (dx != 0 || dy != 0)
+            {
+                if (isHardwareDevice)
+                    Interlocked.Increment(ref _hardwareMoveEvents);
+                else
+                    Interlocked.Increment(ref _injectedMoveEvents);
+            }
+
+            Interlocked.Add(ref _accumulatedDeltaX, dx);
+            Interlocked.Add(ref _accumulatedDeltaY, dy);
 
             ushort flags = raw->mouse.usButtonFlags;
             if ((flags & RI_MOUSE_LEFT_BUTTON_DOWN) != 0)
             {
                 _leftButtonDown = true;
                 _leftJustPressed = true;
+                if (isHardwareDevice)
+                    Interlocked.Increment(ref _hardwareLeftClicks);
+                else
+                    Interlocked.Increment(ref _injectedLeftClicks);
             }
             if ((flags & RI_MOUSE_LEFT_BUTTON_UP) != 0)
             {
@@ -247,10 +266,26 @@ public sealed class RawInputManager : IDisposable
         return (s.DeltaX, s.DeltaY, s.LeftDown, s.LeftJustPressed, s.RightDown);
     }
 
+    public readonly record struct InputAuthenticitySnapshot(
+        long HardwareMoveEvents,
+        long InjectedMoveEvents,
+        long HardwareLeftClicks,
+        long InjectedLeftClicks);
+
+    public InputAuthenticitySnapshot GetInputAuthenticitySnapshot() => new(
+        Interlocked.Read(ref _hardwareMoveEvents),
+        Interlocked.Read(ref _injectedMoveEvents),
+        Interlocked.Read(ref _hardwareLeftClicks),
+        Interlocked.Read(ref _injectedLeftClicks));
+
     public void Reset()
     {
         Interlocked.Exchange(ref _accumulatedDeltaX, 0);
         Interlocked.Exchange(ref _accumulatedDeltaY, 0);
+        Interlocked.Exchange(ref _hardwareMoveEvents, 0);
+        Interlocked.Exchange(ref _injectedMoveEvents, 0);
+        Interlocked.Exchange(ref _hardwareLeftClicks, 0);
+        Interlocked.Exchange(ref _injectedLeftClicks, 0);
         _leftButtonDown = false;
         _leftJustPressed = false;
         _rightButtonDown = false;

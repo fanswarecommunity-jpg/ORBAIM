@@ -4,6 +4,7 @@ using ImGuiNET;
 using ORBAIM.Core;
 using ORBAIM.Graphics;
 using ORBAIM.Scenarios;
+using ORBAIM.Security;
 using ORBAIM.Training;
 
 namespace ORBAIM.UI.Views;
@@ -40,7 +41,10 @@ public static class PlayView
         Action onExitToTraining,
         Action onMinimizeWindow,
         Action onToggleMaximizeWindow,
-        Action onCloseWindow)
+        Action onCloseWindow,
+        AntiCheatReport? lastAntiCheatReport = null,
+        Action<string>? onMapChanged = null,
+        Action<WeaponViewmodelSettings>? onWeaponChanged = null)
     {
         var accent = ThemePalette.AccentPrimary(settings.AccentPreset);
         var softAccent = ThemePalette.AccentSoft(settings.AccentPreset);
@@ -104,6 +108,21 @@ public static class PlayView
                 fg.AddLine(new Vector2(center.X - bracketR, center.Y + bracketR), new Vector2(center.X - bracketR, center.Y + bracketR - tick), edgeCol, 1.5f);
                 fg.AddLine(new Vector2(center.X + bracketR, center.Y + bracketR), new Vector2(center.X + bracketR - tick, center.Y + bracketR), edgeCol, 1.5f);
                 fg.AddLine(new Vector2(center.X + bracketR, center.Y + bracketR), new Vector2(center.X + bracketR, center.Y + bracketR - tick), edgeCol, 1.5f);
+
+                // Sniper optical scope ring & stadia ticks when ADS with Sniper Rifle enabled
+                if (settings.Weapon.ShowWeapon && settings.Weapon.WeaponKind == TrainingWeaponKind.Sniper && adsState.BlendFactor > 0.55f)
+                {
+                    float scopeBlend = Math.Clamp((adsState.BlendFactor - 0.55f) / 0.45f, 0f, 1f);
+                    float scopeR = MathF.Min(viewW, viewH) * 0.34f;
+                    uint ringOuter = ImGui.GetColorU32(new Vector4(0.02f, 0.03f, 0.05f, 0.85f * scopeBlend));
+                    uint ringBevel = ImGui.GetColorU32(new Vector4(ThemePalette.Sky.X, ThemePalette.Sky.Y, ThemePalette.Sky.Z, 0.48f * scopeBlend));
+                    uint stadia = ImGui.GetColorU32(new Vector4(0.85f, 0.92f, 1f, 0.35f * scopeBlend));
+                    fg.AddCircle(center, scopeR + 12f, ringOuter, 64, 24f);
+                    fg.AddCircle(center, scopeR, ringBevel, 64, 2.0f);
+                    fg.AddLine(new Vector2(center.X - scopeR, center.Y), new Vector2(center.X - 28f, center.Y), stadia, 1.2f);
+                    fg.AddLine(new Vector2(center.X + 28f, center.Y), new Vector2(center.X + scopeR, center.Y), stadia, 1.2f);
+                    fg.AddLine(new Vector2(center.X, center.Y + 28f), new Vector2(center.X, center.Y + scopeR), stadia, 1.2f);
+                }
             }
 
             float dynGap = settings.Crosshair.DynamicMode && engine.HitmarkerTimer > 0f
@@ -252,35 +271,69 @@ public static class PlayView
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(22f, 18f));
         if (phase == PlayPhase.Ready)
         {
+            var resolvedMap = ArenaMapCatalog.ResolveForScenario(scenario, settings.SelectedMapId);
             ImGui.SetNextWindowPos(new Vector2(viewW * 0.5f, viewH * 0.5f), ImGuiCond.Always, new Vector2(0.5f, 0.5f));
-            ImGui.SetNextWindowSize(new Vector2(500f, 330f), ImGuiCond.Always);
+            ImGui.SetNextWindowSize(new Vector2(520f, 366f), ImGuiCond.Always);
             ImGui.PushStyleColor(ImGuiCol.WindowBg, ThemePalette.BgCard);
             if (ImGui.Begin("##play_ready", ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoSavedSettings))
             {
-                ThemePalette.DrawTopAccentStripe(ImGui.GetWindowDrawList(), ImGui.GetWindowPos(), 500f, accent, 2f);
+                ThemePalette.DrawTopAccentStripe(ImGui.GetWindowDrawList(), ImGui.GetWindowPos(), 520f, accent, 2f);
                 ImGui.TextColored(ThemePalette.DifficultyColor(scenario.Difficulty), $"{scenario.Category.ToUpperInvariant()} · {scenario.Difficulty.ToUpperInvariant()}");
+                ImGui.SameLine(270f);
+                ImGui.TextColored(ThemePalette.Emerald, "ORBAIM Anti-Cheat Shield Active");
                 ImGui.PushFont(imgui.DisplayFont);
                 ImGui.TextUnformatted(scenario.Name);
                 ImGui.PopFont();
-                ImGui.PushTextWrapPos(456f);
+                ImGui.PushTextWrapPos(476f);
                 ImGui.TextColored(ThemePalette.TextSecondary, scenario.Description);
                 ImGui.PopTextWrapPos();
                 ImGui.Spacing();
 
-                float miniW = 144f;
-                ThemePalette.DrawStatCard("rdy_dur", "Duration", $"{scenario.DurationSeconds}s", "Ranked active", ThemePalette.TextPrimary, imgui, miniW, 88f, accent);
-                ImGui.SameLine();
-                string tgtSub = scenario.VisualKind == TargetVisualKind.Bot ? $"{scenario.BotMaxHp:F0} HP Bots" : "Concurrent";
-                ThemePalette.DrawStatCard("rdy_cnt", "Targets", $"{scenario.TargetCount}", tgtSub, ThemePalette.TextPrimary, imgui, miniW, 88f, softAccent);
-                ImGui.SameLine();
-                string adsSub = settings.Ads.Enabled ? $"{FormatAdsBind(settings.Ads.ActivationButton)} ({settings.Ads.Mode})" : "ADS Off";
-                ThemePalette.DrawStatCard("rdy_fov", "FOV / ADS", $"{settings.Fov:F0}°", adsSub, ThemePalette.Sky, imgui, miniW, 88f, ThemePalette.Sky);
+                // Quick Map & Training Weapon Selector Row
+                string mapBtnText = $"Map: {resolvedMap.Name}";
+                if (ThemePalette.SecondaryButton(mapBtnText, new Vector2(232f, 28f)) && onMapChanged is not null)
+                {
+                    int curIdx = -1;
+                    for (int i = 0; i < ArenaMapCatalog.All.Count; i++)
+                    {
+                        if (ArenaMapCatalog.All[i].Id == resolvedMap.Id)
+                        {
+                            curIdx = i;
+                            break;
+                        }
+                    }
+                    var nextMap = ArenaMapCatalog.All[(curIdx + 1) % ArenaMapCatalog.All.Count];
+                    onMapChanged(nextMap.Id.ToString());
+                }
+                ImGui.SameLine(0, 8f);
+                string weaponLabel = !settings.Weapon.ShowWeapon || settings.Weapon.WeaponKind == TrainingWeaponKind.None
+                    ? "Weapon: Hidden"
+                    : (settings.Weapon.WeaponKind == TrainingWeaponKind.Sniper ? "Weapon: Sniper Rifle" : "Weapon: Assault Rifle");
+                if (ThemePalette.SecondaryButton(weaponLabel, new Vector2(232f, 28f)) && onWeaponChanged is not null)
+                {
+                    WeaponViewmodelSettings nextWeapon = !settings.Weapon.ShowWeapon || settings.Weapon.WeaponKind == TrainingWeaponKind.None
+                        ? settings.Weapon with { ShowWeapon = true, WeaponKind = TrainingWeaponKind.AssaultRifle }
+                        : settings.Weapon.WeaponKind == TrainingWeaponKind.AssaultRifle
+                            ? settings.Weapon with { ShowWeapon = true, WeaponKind = TrainingWeaponKind.Sniper }
+                            : settings.Weapon with { ShowWeapon = false, WeaponKind = TrainingWeaponKind.None };
+                    onWeaponChanged(nextWeapon);
+                }
                 ImGui.Spacing();
 
-                if (ThemePalette.PrimaryButton("Start Drill (Space / Enter)", settings.AccentPreset, new Vector2(316f, 38f)))
+                float miniW = 152f;
+                ThemePalette.DrawStatCard("rdy_dur", "Duration", $"{scenario.DurationSeconds}s", "Ranked active", ThemePalette.TextPrimary, imgui, miniW, 86f, accent);
+                ImGui.SameLine();
+                string tgtSub = scenario.VisualKind == TargetVisualKind.Bot ? $"{scenario.BotMaxHp:F0} HP Bots" : "Concurrent";
+                ThemePalette.DrawStatCard("rdy_cnt", "Targets", $"{scenario.TargetCount}", tgtSub, ThemePalette.TextPrimary, imgui, miniW, 86f, softAccent);
+                ImGui.SameLine();
+                string adsSub = settings.Ads.Enabled ? $"{FormatAdsBind(settings.Ads.ActivationButton)} ({settings.Ads.Mode})" : "ADS Off";
+                ThemePalette.DrawStatCard("rdy_fov", "FOV / ADS", $"{settings.Fov:F0}°", adsSub, ThemePalette.Sky, imgui, miniW, 86f, ThemePalette.Sky);
+                ImGui.Spacing();
+
+                if (ThemePalette.PrimaryButton("Start Drill (Space / Enter)", settings.AccentPreset, new Vector2(334f, 38f)))
                     onStartDrill();
                 ImGui.SameLine();
-                if (ThemePalette.SecondaryButton("Scenarios", new Vector2(128f, 38f)))
+                if (ThemePalette.SecondaryButton("Scenarios", new Vector2(130f, 38f)))
                     onExitToTraining();
             }
             ImGui.End();
@@ -320,14 +373,16 @@ public static class PlayView
         else if (phase == PlayPhase.Results)
         {
             bool hasRankBar = lastEloOutcome is not null;
-            float modalH = hasRankBar ? 458f : 390f;
+            float modalH = hasRankBar ? 474f : 390f;
             ImGui.SetNextWindowPos(new Vector2(viewW * 0.5f, viewH * 0.5f), ImGuiCond.Always, new Vector2(0.5f, 0.5f));
             ImGui.SetNextWindowSize(new Vector2(536f, modalH), ImGuiCond.Always);
             ImGui.PushStyleColor(ImGuiCol.WindowBg, ThemePalette.BgCard);
             if (ImGui.Begin("##play_results", ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoSavedSettings))
             {
-                ThemePalette.DrawTopAccentStripe(ImGui.GetWindowDrawList(), ImGui.GetWindowPos(), 536f, ThemePalette.Emerald, 2f);
-                ImGui.TextColored(ThemePalette.Emerald, "Saved to SQLite Statistics");
+                bool acClean = lastAntiCheatReport is null || lastAntiCheatReport.IsRankedEligible;
+                Vector4 topCol = acClean ? ThemePalette.Emerald : ThemePalette.Rose;
+                ThemePalette.DrawTopAccentStripe(ImGui.GetWindowDrawList(), ImGui.GetWindowPos(), 536f, topCol, 2f);
+                ImGui.TextColored(topCol, acClean ? "Saved to SQLite · Anti-Cheat Verified" : "Saved to SQLite · Anti-Cheat Flagged");
                 if (m.IsPersonalBest)
                 {
                     ImGui.SameLine(356f);
@@ -341,12 +396,12 @@ public static class PlayView
                 if (lastEloOutcome is not null)
                 {
                     ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgNested);
-                    ImGui.PushStyleColor(ImGuiCol.Border, lastEloOutcome.RankAfter.PrimaryColor);
-                    if (ImGui.BeginChild("rs_elo_box", new Vector2(490f, 60f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+                    ImGui.PushStyleColor(ImGuiCol.Border, acClean ? lastEloOutcome.RankAfter.PrimaryColor : ThemePalette.Rose);
+                    if (ImGui.BeginChild("rs_elo_box", new Vector2(490f, 70f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
                     {
                         var rPos = ImGui.GetWindowPos();
-                        ThemePalette.DrawRankBadge(ImGui.GetWindowDrawList(), new Vector2(rPos.X + 28f, rPos.Y + 30f), 17f, lastEloOutcome.RankAfter);
-                        ImGui.SetCursorPos(new Vector2(56f, 9f));
+                        ThemePalette.DrawRankBadge(ImGui.GetWindowDrawList(), new Vector2(rPos.X + 28f, rPos.Y + 35f), 17f, lastEloOutcome.RankAfter);
+                        ImGui.SetCursorPos(new Vector2(56f, 8f));
                         ImGui.BeginGroup();
                         string deltaLabel = !lastEloOutcome.Applied
                             ? "ELO Unchanged"
@@ -359,7 +414,7 @@ public static class PlayView
                         ImGui.SameLine(MathF.Max(310f, 490f - deltaW - 16f));
                         ImGui.TextColored(deltaCol, deltaLabel);
                         ImGui.PushTextWrapPos(476f);
-                        ImGui.TextColored(ThemePalette.TextSecondary, lastEloOutcome.Reason);
+                        ImGui.TextColored(acClean ? ThemePalette.TextSecondary : ThemePalette.Rose, lastEloOutcome.Reason);
                         ImGui.PopTextWrapPos();
                         ImGui.EndGroup();
                     }

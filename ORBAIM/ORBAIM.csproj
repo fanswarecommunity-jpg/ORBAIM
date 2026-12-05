@@ -12,7 +12,7 @@
     <RootNamespace>ORBAIM</RootNamespace>
     <ApplicationTitle>ORBAIM</ApplicationTitle>
     <ApplicationIcon>Resources\orbaim.ico</ApplicationIcon>
-    <Version>1.0.2</Version>
+    <Version>1.0.3</Version>
     <Authors>ORBAIM Project</Authors>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>

@@ -1,6 +1,7 @@
 using OpenTK.Mathematics;
 using ORBAIM.Core;
 using ORBAIM.Scenarios;
+using ORBAIM.Security;
 
 namespace ORBAIM.Training;
 
@@ -48,6 +49,9 @@ public sealed class TrainingEngine
     public float PitchRadians { get; set; }
     public float HitmarkerTimer { get; private set; }
     public float HeadshotTimer { get; private set; }
+    public float WeaponRecoilTimer { get; private set; }
+    public float AmbientTimeSeconds { get; private set; }
+    public AntiCheatMonitor AntiCheat { get; } = new();
 
     public event Action<bool>? HitOccurred;
     public event Action? MissOccurred;
@@ -77,6 +81,7 @@ public sealed class TrainingEngine
         _trackingTickAccum = 0;
         HitmarkerTimer = 0f;
         HeadshotTimer = 0f;
+        WeaponRecoilTimer = 0f;
         YawRadians = 0f;
         PitchRadians = 0f;
 
@@ -97,6 +102,7 @@ public sealed class TrainingEngine
         IsRunning = true;
         IsPaused = false;
         IsCompleted = false;
+        AntiCheat.BeginSession();
 
         for (int i = 0; i < config.TargetCount; i++)
         {
@@ -130,12 +136,15 @@ public sealed class TrainingEngine
 
     public void Update(float dt, double yawDeltaRad, double pitchDeltaRad, bool firePressed, bool fireHeld)
     {
+        AmbientTimeSeconds += MathF.Max(0f, dt);
         if (HitmarkerTimer > 0f) HitmarkerTimer = MathF.Max(0f, HitmarkerTimer - dt);
         if (HeadshotTimer > 0f) HeadshotTimer = MathF.Max(0f, HeadshotTimer - dt);
+        if (WeaponRecoilTimer > 0f) WeaponRecoilTimer = MathF.Max(0f, WeaponRecoilTimer - dt);
         UpdateSparks(dt);
 
         if (!IsRunning || IsPaused || IsCompleted) return;
 
+        AntiCheat.RecordFrame(dt);
         YawRadians += (float)yawDeltaRad;
         PitchRadians = Math.Clamp(PitchRadians + (float)pitchDeltaRad, -1.45f, 1.45f);
 
@@ -324,6 +333,8 @@ public sealed class TrainingEngine
             }
         }
 
+        WeaponRecoilTimer = _config.Kind == ScenarioKind.SniperPractice ? 0.28f : (_config.IsTrackingMode ? 0.085f : 0.14f);
+
         if (hitTarget is not null)
         {
             Metrics.Hits++;
@@ -336,12 +347,15 @@ public sealed class TrainingEngine
                 HeadshotTimer = 0.42f;
             }
 
+            double? reactionSample = null;
             if (!isTrackingSample)
             {
                 double reaction = Math.Max(40.0, HighPrecisionTimer.NowMilliseconds() - hitTarget.SpawnTimestampMs);
                 _reactionSamplesMs.Add(reaction);
                 Metrics.AverageReactionMs = Math.Round(_reactionSamplesMs.Average(), 1);
+                reactionSample = reaction;
             }
+            AntiCheat.RecordShot(hit: true, reactionMs: reactionSample);
 
             float damage = ComputeHitDamage(hitTarget, hitWasHeadshot);
             hitTarget.Health = MathF.Max(0f, hitTarget.Health - damage);
@@ -375,6 +389,7 @@ public sealed class TrainingEngine
         else
         {
             Metrics.Misses++;
+            AntiCheat.RecordShot(hit: false);
             if (!isTrackingSample)
             {
                 Metrics.Score = Math.Max(0, Metrics.Score - 15);

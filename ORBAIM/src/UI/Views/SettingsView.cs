@@ -4,6 +4,7 @@ using ORBAIM.Core;
 using ORBAIM.Graphics;
 using ORBAIM.Input;
 using ORBAIM.Platform;
+using ORBAIM.Security;
 
 namespace ORBAIM.UI.Views;
 
@@ -12,7 +13,9 @@ public sealed class SettingsView
     public enum SettingsCategory
     {
         Appearance,
+        Weapons,
         AimingAds,
+        OnlineAntiCheat,
         SystemTray,
         Crosshair,
         Performance,
@@ -24,7 +27,9 @@ public sealed class SettingsView
     private static readonly (SettingsCategory Category, string Title, string Subtitle)[] Categories =
     [
         (SettingsCategory.Appearance, "Appearance", "Theme accent colors, display mode, and target resolution"),
+        (SettingsCategory.Weapons, "Training Weapons", "First-person Assault Rifle or Sniper Rifle shown during arena drills"),
         (SettingsCategory.AimingAds, "Aiming / ADS", "Right-click aiming down sights, zoom FOV, and transition speed"),
+        (SettingsCategory.OnlineAntiCheat, "Online & Anti-Cheat", "Anti-Cheat fair-play shield and Archnemesis Top 100 (#100-#1) identity"),
         (SettingsCategory.SystemTray, "System Tray", "Background tray icon, minimize behavior, and close action"),
         (SettingsCategory.Crosshair, "Crosshair", "Reticle geometry, colors, outlines, dynamic spread, and presets"),
         (SettingsCategory.Performance, "Performance", "Frame rate cap, VSync, and OpenGL arena rendering quality"),
@@ -73,7 +78,10 @@ public sealed class SettingsView
         Action? onOpenOverlayTab = null,
         UpdaterStatusSnapshot? updaterSnap = null,
         Action? onCheckUpdates = null,
-        Action? onDownloadInstallUpdate = null)
+        Action? onDownloadInstallUpdate = null,
+        AntiCheatReport? antiCheatReport = null,
+        RankedProfile? rankedProfile = null,
+        Action? onRefreshOnlineBoard = null)
     {
         if (_savedBannerTimer > 0f)
             _savedBannerTimer = MathF.Max(0f, _savedBannerTimer - deltaSeconds);
@@ -184,8 +192,14 @@ public sealed class SettingsView
                 case SettingsCategory.Appearance:
                     RenderAppearanceSection(ctrlW);
                     break;
+                case SettingsCategory.Weapons:
+                    RenderWeaponsSection(imgui, contentW, ctrlW, softAccent);
+                    break;
                 case SettingsCategory.AimingAds:
                     RenderAimingAdsSection(imgui, ctrlW, softAccent);
+                    break;
+                case SettingsCategory.OnlineAntiCheat:
+                    RenderOnlineAntiCheatSection(imgui, contentW, ctrlW, softAccent, antiCheatReport, rankedProfile, onRefreshOnlineBoard);
                     break;
                 case SettingsCategory.SystemTray:
                     RenderSystemTraySection(ctrlW, softAccent);
@@ -230,6 +244,143 @@ public sealed class SettingsView
 
         ImGui.Spacing();
         ImGui.TextColored(ThemePalette.TextMuted, "Accent preview applies across sidebar selection, cards, and 3D arena grid glow.");
+    }
+
+    private void RenderWeaponsSection(ImGuiController imgui, float contentW, float ctrlW, Vector4 softAccent)
+    {
+        var wpn = _draft.Weapon;
+        bool showWeapon = wpn.ShowWeapon && wpn.WeaponKind != TrainingWeaponKind.None;
+        if (ImGui.Checkbox("Show Weapon When Training (3D First-Person Viewmodel)", ref showWeapon))
+        {
+            TrainingWeaponKind nextKind = showWeapon
+                ? (wpn.WeaponKind == TrainingWeaponKind.None ? TrainingWeaponKind.AssaultRifle : wpn.WeaponKind)
+                : TrainingWeaponKind.None;
+            _draft = _draft with { Weapon = wpn with { ShowWeapon = showWeapon, WeaponKind = nextKind } };
+            wpn = _draft.Weapon;
+        }
+
+        ImGui.Spacing();
+        ImGui.TextColored(ThemePalette.TextSecondary, "Select Active Training Weapon:");
+        ImGui.Spacing();
+
+        bool isRifle = wpn.ShowWeapon && wpn.WeaponKind == TrainingWeaponKind.AssaultRifle;
+        bool isSniper = wpn.ShowWeapon && wpn.WeaponKind == TrainingWeaponKind.Sniper;
+        bool isHidden = !wpn.ShowWeapon || wpn.WeaponKind == TrainingWeaponKind.None;
+
+        if (isRifle
+                ? ThemePalette.PrimaryButton("Assault Rifle (Selected)", _draft.AccentPreset, new Vector2(204f, 36f))
+                : ThemePalette.SecondaryButton("Assault Rifle", new Vector2(204f, 36f)))
+        {
+            _draft = _draft with { Weapon = wpn with { ShowWeapon = true, WeaponKind = TrainingWeaponKind.AssaultRifle } };
+        }
+        ImGui.SameLine(0, 10f);
+        if (isSniper
+                ? ThemePalette.PrimaryButton("Sniper Rifle (Selected)", _draft.AccentPreset, new Vector2(204f, 36f))
+                : ThemePalette.SecondaryButton("Sniper Rifle", new Vector2(204f, 36f)))
+        {
+            _draft = _draft with { Weapon = wpn with { ShowWeapon = true, WeaponKind = TrainingWeaponKind.Sniper } };
+        }
+        ImGui.SameLine(0, 10f);
+        if (isHidden
+                ? ThemePalette.PrimaryButton("Hide Weapon", "Violet", new Vector2(126f, 36f))
+                : ThemePalette.SecondaryButton("Hide Weapon", new Vector2(126f, 36f)))
+        {
+            _draft = _draft with { Weapon = wpn with { ShowWeapon = false, WeaponKind = TrainingWeaponKind.None } };
+        }
+
+        ImGui.Spacing();
+        bool leftHanded = _draft.Weapon.LeftHanded;
+        if (ImGui.Checkbox("Left-Handed Weapon Viewmodel", ref leftHanded))
+            _draft = _draft with { Weapon = _draft.Weapon with { LeftHanded = leftHanded } };
+
+        ImGui.Spacing();
+        float boxW = MathF.Min(640f, contentW - 40f);
+        ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgNested);
+        if (ImGui.BeginChild("weapon_info_box", new Vector2(boxW, 134f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+        {
+            ImGui.TextColored(softAccent, "3D Viewmodel & ADS Integration");
+            ImGui.PushTextWrapPos(boxW - 28f);
+            ImGui.TextColored(ThemePalette.TextSecondary,
+                "• Assault Rifle: Compact carbine chassis with holographic reflex sight, reactive kickback, and muzzle flash tuned for Gridshot, Tracking, and Target Switching.\n" +
+                "• Sniper Rifle: Long-barrel bolt-action chassis with elevated optical scope. Right-click ADS engages tactical scope stadia framing while preserving raw crosshair precision.");
+            ImGui.PopTextWrapPos();
+        }
+        ImGui.EndChild();
+        ImGui.PopStyleColor();
+    }
+
+    private void RenderOnlineAntiCheatSection(
+        ImGuiController imgui,
+        float contentW,
+        float ctrlW,
+        Vector4 softAccent,
+        AntiCheatReport? report,
+        RankedProfile? rankedProfile,
+        Action? onRefreshOnlineBoard)
+    {
+        var online = _draft.OnlineRank;
+
+        string handleBuf = online.PlayerHandle ?? "ORBAIM_Player";
+        ImGui.SetNextItemWidth(ctrlW);
+        if (ImGui.InputText("Archnemesis Online Handle", ref handleBuf, 24))
+            _draft = _draft with { OnlineRank = online with { PlayerHandle = OnlineLeaderboardLogic.SanitizeHandle(handleBuf) } };
+
+        string endpointBuf = online.LeaderboardEndpointUrl ?? string.Empty;
+        ImGui.SetNextItemWidth(MathF.Min(560f, contentW - 44f));
+        if (ImGui.InputTextWithHint("Leaderboard Feed URL (Optional HTTPS)", OnlineLeaderboardLogic.DefaultSnapshotUrl, ref endpointBuf, 256))
+            _draft = _draft with { OnlineRank = _draft.OnlineRank with { LeaderboardEndpointUrl = endpointBuf.Trim() } };
+
+        bool autoSync = _draft.OnlineRank.AutoSyncArchnemesis;
+        if (ImGui.Checkbox("Auto-sync Online Archnemesis Top 100 (#100 - #1) leaderboard", ref autoSync))
+            _draft = _draft with { OnlineRank = _draft.OnlineRank with { AutoSyncArchnemesis = autoSync } };
+
+        ImGui.Spacing();
+
+        var acReport = report ?? AntiCheatMonitor.CreateCleanBaseline();
+        Vector4 acCol = acReport.Verdict switch
+        {
+            AntiCheatVerdict.Clean when acReport.IntegrityValid => ThemePalette.Emerald,
+            AntiCheatVerdict.Flagged => ThemePalette.Rose,
+            _ => ThemePalette.Amber
+        };
+
+        float boxW = MathF.Min(640f, contentW - 40f);
+        ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgNested);
+        ImGui.PushStyleColor(ImGuiCol.Border, acCol);
+        if (ImGui.BeginChild("ac_shield_box", new Vector2(boxW, 186f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+        {
+            ImGui.TextColored(acCol, $"ORBAIM ANTI-CHEAT SHIELD  ·  {acReport.BadgeLabel.ToUpperInvariant()}");
+            ImGui.PushTextWrapPos(boxW - 28f);
+            ImGui.TextColored(ThemePalette.TextPrimary, acReport.Summary);
+            ImGui.PopTextWrapPos();
+
+            ImGui.Spacing();
+            ImGui.PushFont(imgui.MonoFont);
+            ImGui.TextColored(ThemePalette.TextSecondary,
+                $"Hardware Raw Input Ratio: {acReport.HardwareInputRatio * 100.0:F1}%   ·   Injected Events: {acReport.InjectedEvents}   ·   Clock Drift: {acReport.ClockDriftRatio * 100.0:F1}%");
+            ImGui.TextColored(ThemePalette.TextSecondary,
+                $"SQLite Integrity Seal: {(acReport.IntegrityValid ? "Valid (SHA-256 Verified)" : "Mismatch Detected")}");
+            ImGui.PopFont();
+
+            bool isArch = rankedProfile is not null &&
+                          RankCalculator.ResolveRank(rankedProfile.Elo, rankedProfile.MatchesPlayed).Tier == RankTier.Archnemesis;
+            ImGui.Spacing();
+            ImGui.PushTextWrapPos(boxW - 28f);
+            ImGui.TextColored(isArch ? softAccent : ThemePalette.TextMuted,
+                isArch
+                    ? "Archnemesis (2,500+ ELO) unlocked: Your verified matches qualify for Online Rank Top 100 - #1."
+                    : "Online Rank Exclusion Policy: Players below Archnemesis (2,500 ELO) or flagged by Anti-Cheat cannot appear on the Online Top 100 - #1 ladder.");
+            ImGui.PopTextWrapPos();
+
+            if (onRefreshOnlineBoard is not null)
+            {
+                ImGui.SetCursorPosY(140f);
+                if (ThemePalette.SecondaryButton("Sync Online Archnemesis Board", new Vector2(246f, 32f)))
+                    onRefreshOnlineBoard();
+            }
+        }
+        ImGui.EndChild();
+        ImGui.PopStyleColor(2);
     }
 
     private void RenderAimingAdsSection(ImGuiController imgui, float ctrlW, Vector4 softAccent)

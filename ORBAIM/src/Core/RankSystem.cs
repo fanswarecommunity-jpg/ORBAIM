@@ -282,7 +282,7 @@ public readonly record struct RankBadgeAtlasHeader(
 public static class RankBadgeAtlasLayout
 {
     public const int HeaderBytes = 20;
-    public const int SpriteSlotCount = 20;
+    public const int SpriteSlotCount = 21;
 
     public static bool TryParseHeader(ReadOnlySpan<byte> data, out RankBadgeAtlasHeader header)
     {
@@ -317,10 +317,7 @@ public static class RankBadgeAtlasLayout
 
     public static int GetSlotIndex(RankTier tier)
     {
-        if (tier == RankTier.NoRank)
-            return -1;
-
-        int idx = (int)tier - 1;
+        int idx = (int)tier;
         return idx is >= 0 and < SpriteSlotCount ? idx : -1;
     }
 

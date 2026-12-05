@@ -1,0 +1,278 @@
+using ORBAIM.Core;
+using ORBAIM.Input;
+using ORBAIM.Platform;
+using ORBAIM.Scenarios;
+using ORBAIM.Security;
+using ORBAIM.Storage;
+using ORBAIM.Training;
+using Xunit;
+
+namespace ORBAIM.Tests;
+
+public sealed class AntiCheatAndOnlineRankTests : IDisposable
+{
+    private readonly string _tempDir;
+    private readonly string _dbPath;
+
+    public AntiCheatAndOnlineRankTests()
+    {
+        _tempDir = Path.Combine(Path.GetTempPath(), $"ORBAIM-Tests-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(_tempDir);
+        _dbPath = Path.Combine(_tempDir, "orbaim_test.db");
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            if (Directory.Exists(_tempDir))
+                Directory.Delete(_tempDir, recursive: true);
+        }
+        catch
+        {
+            // Non-fatal test cleanup
+        }
+    }
+
+    [Fact]
+    public void AntiCheatMonitor_PassesCleanHumanHardwareRun()
+    {
+        var scenario = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.Gridshot);
+        var metrics = new SessionMetrics
+        {
+            ScenarioId = scenario.Id,
+            ScenarioName = scenario.Name,
+            Difficulty = scenario.Difficulty,
+            Score = 6400,
+            Hits = 68,
+            Misses = 6,
+            AverageReactionMs = 228,
+            HitsPerMinute = 68,
+            ElapsedSeconds = 60.0
+        };
+        var hwInput = new RawInputManager.InputAuthenticitySnapshot(
+            HardwareMoveEvents: 1450,
+            InjectedMoveEvents: 0,
+            HardwareLeftClicks: 74,
+            InjectedLeftClicks: 0);
+
+        double[] intervals = Enumerable.Range(0, 30).Select(i => 320.0 + (i % 5) * 28.0).ToArray();
+        double[] reactions = Enumerable.Range(0, 20).Select(i => 195.0 + (i % 6) * 18.0).ToArray();
+
+        var report = AntiCheatMonitor.EvaluateTelemetry(
+            metrics,
+            scenario,
+            hwInput,
+            clockDriftRatio: 0.015,
+            shotIntervalsMs: intervals,
+            reactionTimesMs: reactions,
+            integrityValid: true);
+
+        Assert.Equal(AntiCheatVerdict.Clean, report.Verdict);
+        Assert.True(report.IsRankedEligible);
+        Assert.True(report.IsOnlineEligible);
+        Assert.Empty(report.Flags);
+    }
+
+    [Fact]
+    public void AntiCheatMonitor_FlagsSyntheticClicksInjectionDriftAutoclickerInhumanReactionAndTools()
+    {
+        var scenario = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.Gridshot);
+        var metrics = new SessionMetrics
+        {
+            ScenarioId = scenario.Id,
+            ScenarioName = scenario.Name,
+            Difficulty = scenario.Difficulty,
+            Score = 5000,
+            Hits = 50,
+            Misses = 0,
+            ElapsedSeconds = 60.0
+        };
+
+        var injectedClicks = AntiCheatMonitor.EvaluateTelemetry(
+            metrics,
+            scenario,
+            new RawInputManager.InputAuthenticitySnapshot(500, 0, 40, 3),
+            clockDriftRatio: 0.01,
+            shotIntervalsMs: [300, 320, 310],
+            reactionTimesMs: [210, 220, 200],
+            integrityValid: true);
+        Assert.Equal(AntiCheatVerdict.Flagged, injectedClicks.Verdict);
+        Assert.False(injectedClicks.IsRankedEligible);
+        Assert.False(injectedClicks.IsOnlineEligible);
+
+        var injectedMoves = AntiCheatMonitor.EvaluateTelemetry(
+            metrics,
+            scenario,
+            new RawInputManager.InputAuthenticitySnapshot(100, 30, 50, 0),
+            clockDriftRatio: 0.01,
+            shotIntervalsMs: [300, 320, 310],
+            reactionTimesMs: [210, 220, 200],
+            integrityValid: true);
+        Assert.Equal(AntiCheatVerdict.Flagged, injectedMoves.Verdict);
+
+        var speedhack = AntiCheatMonitor.EvaluateTelemetry(
+            metrics,
+            scenario,
+            new RawInputManager.InputAuthenticitySnapshot(500, 0, 50, 0),
+            clockDriftRatio: 0.30,
+            shotIntervalsMs: [300, 320, 310],
+            reactionTimesMs: [210, 220, 200],
+            integrityValid: true);
+        Assert.Equal(AntiCheatVerdict.Flagged, speedhack.Verdict);
+
+        var autoclicker = AntiCheatMonitor.EvaluateTelemetry(
+            metrics,
+            scenario,
+            new RawInputManager.InputAuthenticitySnapshot(500, 0, 50, 0),
+            clockDriftRatio: 0.01,
+            shotIntervalsMs: Enumerable.Repeat(24.0, 20).ToArray(),
+            reactionTimesMs: [210, 220, 200],
+            integrityValid: true);
+        Assert.Equal(AntiCheatVerdict.Flagged, autoclicker.Verdict);
+
+        var triggerbot = AntiCheatMonitor.EvaluateTelemetry(
+            metrics,
+            scenario,
+            new RawInputManager.InputAuthenticitySnapshot(500, 0, 50, 0),
+            clockDriftRatio: 0.01,
+            shotIntervalsMs: [300, 320, 310],
+            reactionTimesMs: Enumerable.Repeat(35.0, 12).ToArray(),
+            integrityValid: true);
+        Assert.Equal(AntiCheatVerdict.Flagged, triggerbot.Verdict);
+
+        var prohibitedTool = AntiCheatMonitor.EvaluateTelemetry(
+            metrics,
+            scenario,
+            new RawInputManager.InputAuthenticitySnapshot(500, 0, 50, 0),
+            clockDriftRatio: 0.01,
+            shotIntervalsMs: [300, 320, 310],
+            reactionTimesMs: [210, 220, 200],
+            integrityValid: true,
+            detectedToolName: "cheatengine-x86_64");
+        Assert.Equal(AntiCheatVerdict.Flagged, prohibitedTool.Verdict);
+    }
+
+    [Fact]
+    public void IntegritySeal_DetectsTamperedRankedProfile()
+    {
+        string seal = IntegritySeal.ComputeRankedProfileSeal(2620, 2650, 48, "Archnemesis #88");
+        Assert.True(IntegritySeal.VerifyRankedProfileSeal(2620, 2650, 48, "Archnemesis #88", seal));
+        Assert.False(IntegritySeal.VerifyRankedProfileSeal(3500, 3500, 48, "Archnemesis #1", seal));
+        Assert.False(IntegritySeal.VerifyRankedProfileSeal(2620, 2650, 48, "Archnemesis #88", "deadbeef"));
+    }
+
+    [Fact]
+    public void SqliteRepository_BlocksEloOnFlaggedRunAndPersistsMapAndWeaponSettings()
+    {
+        using var repo = new SqliteRepository(_dbPath);
+
+        var saved = new UserSettings
+        {
+            SelectedMapId = "CyberRange",
+            Weapon = new WeaponViewmodelSettings
+            {
+                Enabled = true,
+                WeaponKind = TrainingWeaponKind.SniperRifle,
+                LeftHanded = true
+            },
+            OnlineRank = new OnlineRankSettings
+            {
+                PlayerHandle = "ValkyrieAim",
+                AutoSyncArchnemesis = false
+            }
+        };
+        repo.SaveSettings(saved);
+        var loaded = repo.LoadSettings();
+
+        Assert.Equal("CyberRange", loaded.SelectedMapId);
+        Assert.True(loaded.Weapon.Enabled);
+        Assert.Equal(TrainingWeaponKind.SniperRifle, loaded.Weapon.WeaponKind);
+        Assert.True(loaded.Weapon.LeftHanded);
+        Assert.Equal("ValkyrieAim", loaded.OnlineRank.PlayerHandle);
+        Assert.False(loaded.OnlineRank.AutoSyncArchnemesis);
+
+        var gridshot = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.Gridshot);
+        var metrics = new SessionMetrics
+        {
+            ScenarioId = gridshot.Id,
+            ScenarioName = gridshot.Name,
+            Difficulty = gridshot.Difficulty,
+            Score = 9000,
+            Hits = 95,
+            Misses = 2,
+            AverageReactionMs = 190,
+            HitsPerMinute = 95,
+            ElapsedSeconds = 60.0
+        };
+
+        var flaggedReport = AntiCheatMonitor.EvaluateTelemetry(
+            metrics,
+            gridshot,
+            new RawInputManager.InputAuthenticitySnapshot(500, 0, 50, 4),
+            clockDriftRatio: 0.0,
+            shotIntervalsMs: [],
+            reactionTimesMs: [],
+            integrityValid: true);
+
+        var (_, outcome) = repo.SaveSessionWithRank(metrics, gridshot, flaggedReport);
+        Assert.False(outcome.Applied);
+        Assert.Equal(0, outcome.EloDelta);
+        Assert.Equal(0, repo.GetRankedProfile().MatchesPlayed);
+        Assert.Equal("Flagged", repo.GetSessions(5)[0].AntiCheatStatus);
+    }
+
+    [Fact]
+    public void OnlineLeaderboardLogic_AllowsOnlyVerifiedArchnemesisAndSortsTop100To1()
+    {
+        var clean = AntiCheatMonitor.CreateCleanBaseline(integrityValid: true);
+        var flagged = AntiCheatMonitor.CreateCleanBaseline(integrityValid: false);
+
+        var nemesisProfile = new RankedProfile { Elo = 2499, PeakElo = 2499, MatchesPlayed = 40, RankLabel = "Nemesis" };
+        var archProfile = new RankedProfile { Elo = 2850, PeakElo = 2900, MatchesPlayed = 60, RankLabel = "Archnemesis #65" };
+
+        Assert.False(OnlineLeaderboardLogic.IsEligibleForOnlineRank(nemesisProfile, clean));
+        Assert.False(OnlineLeaderboardLogic.IsEligibleForOnlineRank(archProfile, flagged));
+        Assert.True(OnlineLeaderboardLogic.IsEligibleForOnlineRank(archProfile, clean));
+
+        var remote = Enumerable.Range(1, 105)
+            .Select(i => new OnlineArchnemesisEntry(
+                0,
+                $"Player_{i:D3}",
+                2500 + i * 5,
+                2500 + i * 5,
+                30,
+                92.0,
+                "Verified",
+                "sig",
+                $"2026-12-01T00:00:{i % 60:D2}Z"))
+            .ToList();
+
+        var (board, standing) = OnlineLeaderboardLogic.MergeLocalArchnemesisStanding(
+            remote,
+            "LocalChampion",
+            new RankedProfile { Elo = 4000, PeakElo = 4000, MatchesPlayed = 99, RankLabel = "Archnemesis #1" },
+            avgAccuracy: 97.5,
+            report: clean,
+            appVersion: "1.0.3");
+
+        Assert.Equal(100, board.Count);
+        Assert.Equal(1, standing);
+        Assert.Equal(1, board[0].Standing);
+        Assert.Equal("LocalChampion", board[0].PlayerHandle);
+        Assert.True(board[0].IsLocalPlayer);
+        Assert.Equal(100, board[^1].Standing);
+    }
+
+    [Fact]
+    public void ArenaMapCatalog_ResolvesExplicitAndAutoMaps()
+    {
+        Assert.Equal(5, ArenaMapCatalog.All.Count);
+        var gridshot = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.Gridshot);
+        var sniper = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.SniperPractice);
+
+        Assert.Equal(ArenaMapId.ObsidianGrid, ArenaMapCatalog.ResolveForScenario(gridshot, "Auto").Id);
+        Assert.Equal(ArenaMapId.HeliosOverpass, ArenaMapCatalog.ResolveForScenario(sniper, "Auto").Id);
+        Assert.Equal(ArenaMapId.MonolithCourtyard, ArenaMapCatalog.ResolveForScenario(gridshot, "MonolithCourtyard").Id);
+    }
+}

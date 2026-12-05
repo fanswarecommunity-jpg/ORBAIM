@@ -215,8 +215,7 @@ public static class ThemePalette
         Vector4 accentColor,
         bool drawBackdropFrame = true)
     {
-        if (tier != RankTier.NoRank &&
-            _rankBadgeAtlasTex != IntPtr.Zero &&
+        if (_rankBadgeAtlasTex != IntPtr.Zero &&
             RankBadgeAtlasLayout.TryGetTileUv(tier, _rankBadgeAtlasHeader, out var uvMin, out var uvMax))
         {
             if (drawBackdropFrame)
