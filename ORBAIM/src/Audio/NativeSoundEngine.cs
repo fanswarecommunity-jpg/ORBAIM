@@ -19,6 +19,8 @@ public sealed class NativeSoundEngine : IDisposable
     private const int CueDestroy = 2;
     private const int CueMiss = 3;
     private const int CueComplete = 4;
+    private const int CueSlide = 5;
+    private const int CueDamage = 6;
 
     [DllImport("winmm.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool PlaySound(IntPtr pszSound, IntPtr hmod, uint fdwSound);
@@ -53,6 +55,8 @@ public sealed class NativeSoundEngine : IDisposable
     private volatile PinnedWav? _destroyWav;
     private volatile PinnedWav? _missWav;
     private volatile PinnedWav? _completeWav;
+    private volatile PinnedWav? _slideWav;
+    private volatile PinnedWav? _damageWav;
 
     private readonly AutoResetEvent _signal = new(false);
     private readonly Thread _worker;
@@ -107,6 +111,18 @@ public sealed class NativeSoundEngine : IDisposable
         EnqueueCue(CueComplete);
     }
 
+    public void PlaySlide()
+    {
+        if (_disposed || _masterVolume <= 0.01f) return;
+        EnqueueCue(CueSlide);
+    }
+
+    public void PlayDamage()
+    {
+        if (_disposed || _masterVolume <= 0.01f) return;
+        EnqueueCue(CueDamage);
+    }
+
     private void EnqueueCue(int cue)
     {
         Interlocked.Exchange(ref _pendingCue, cue);
@@ -131,6 +147,8 @@ public sealed class NativeSoundEngine : IDisposable
                     CueDestroy => _destroyWav,
                     CueMiss => _missWav,
                     CueComplete => _completeWav,
+                    CueSlide => _slideWav,
+                    CueDamage => _damageWav,
                     _ => null
                 };
 
@@ -152,6 +170,8 @@ public sealed class NativeSoundEngine : IDisposable
         var nextDestroy = new PinnedWav(BuildToneWav(780.0, 1220.0, 0.080, 0.30 * vol, triangle: true));
         var nextMiss = new PinnedWav(BuildToneWav(165.0, 88.0, 0.055, 0.16 * vol, triangle: false));
         var nextComplete = new PinnedWav(BuildTriadWav([523.25, 659.25, 783.99], 0.085, 0.24 * vol));
+        var nextSlide = new PinnedWav(BuildToneWav(260.0, 105.0, 0.140, 0.22 * vol, triangle: true));
+        var nextDamage = new PinnedWav(BuildToneWav(140.0, 62.0, 0.110, 0.32 * vol, triangle: false));
 
         lock (_swapLock)
         {
@@ -164,16 +184,22 @@ public sealed class NativeSoundEngine : IDisposable
             var oldDestroy = _destroyWav;
             var oldMiss = _missWav;
             var oldComplete = _completeWav;
+            var oldSlide = _slideWav;
+            var oldDamage = _damageWav;
 
             _hitWav = nextHit;
             _destroyWav = nextDestroy;
             _missWav = nextMiss;
             _completeWav = nextComplete;
+            _slideWav = nextSlide;
+            _damageWav = nextDamage;
 
             oldHit?.Dispose();
             oldDestroy?.Dispose();
             oldMiss?.Dispose();
             oldComplete?.Dispose();
+            oldSlide?.Dispose();
+            oldDamage?.Dispose();
         }
     }
 
@@ -271,10 +297,14 @@ public sealed class NativeSoundEngine : IDisposable
             _destroyWav?.Dispose();
             _missWav?.Dispose();
             _completeWav?.Dispose();
+            _slideWav?.Dispose();
+            _damageWav?.Dispose();
             _hitWav = null;
             _destroyWav = null;
             _missWav = null;
             _completeWav = null;
+            _slideWav = null;
+            _damageWav = null;
         }
         _signal.Dispose();
     }

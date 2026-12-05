@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Version tag to build and publish (e.g. v1.0.4)"
+        description: "Version tag to build and publish (e.g. v1.0.4-beta)"
         required: false
-        default: "v1.0.4"
+        default: "v1.0.4-beta"
         type: string
 
 permissions:
@@ -38,10 +38,10 @@ jobs:
         shell: pwsh
         run: |
           $rawTag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
-          if ([string]::IsNullOrWhiteSpace($rawTag)) { $rawTag = "v1.0.4" }
+          if ([string]::IsNullOrWhiteSpace($rawTag)) { $rawTag = "v1.0.4-beta" }
           $rawTag = $rawTag.Trim()
-          if ($rawTag -notmatch '^v?(\d+\.\d+\.\d+)$') {
-            throw "Invalid release tag '$rawTag'. Expected semantic version format vX.Y.Z."
+          if ($rawTag -notmatch '^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$') {
+            throw "Invalid release tag '$rawTag'. Expected semantic version format vX.Y.Z or vX.Y.Z-prerelease."
           }
           $semver = $Matches[1]
           $tag = "v$semver"

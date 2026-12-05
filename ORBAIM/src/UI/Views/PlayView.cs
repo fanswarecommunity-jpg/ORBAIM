@@ -49,8 +49,10 @@ public static class PlayView
         var accent = ThemePalette.AccentPrimary(settings.AccentPreset);
         var softAccent = ThemePalette.AccentSoft(settings.AccentPreset);
         var m = engine.Metrics;
+        var activeWeapon = WeaponCatalog.ResolveForScenario(scenario, settings.Weapon);
+        var camPos = engine.GetCameraPosition();
 
-        // 1. Floating World-Space HP Bars above Bot Targets + Crosshair & Headshot Cue
+        // 1. Floating World-Space HP Bars above Bot Targets + Crosshair & Combat HUD
         if (phase is PlayPhase.Playing or PlayPhase.Ready)
         {
             var bgDl = ImGui.GetBackgroundDrawList();
@@ -63,7 +65,7 @@ public static class PlayView
                 if (!ArenaSceneRenderer.TryProjectWorldToScreen(headWorldTop, engine, viewW, viewH, effectiveFov, out var anchor))
                     continue;
 
-                float dist = MathF.Max(8f, -target.Position.Z);
+                float dist = MathF.Max(4f, (target.Position - camPos).Length);
                 float barW = Math.Clamp(920f / dist, 58f, 96f);
                 const float barH = 8f;
 
@@ -81,11 +83,17 @@ public static class PlayView
                 bgDl.AddRectFilled(barMin, new Vector2(barMin.X + barW * trailRatio, barMax.Y), ImGui.GetColorU32(new Vector4(1f, 1f, 1f, 0.42f)), 2f);
                 if (actualRatio > 0.005f)
                     bgDl.AddRectFilled(barMin, new Vector2(barMin.X + barW * actualRatio, barMax.Y), ImGui.GetColorU32(hpCol), 2f);
-                bgDl.AddRect(barMin - new Vector2(1f, 1f), barMax + new Vector2(1f, 1f), ImGui.GetColorU32(ThemePalette.BorderSubtle), 2f);
 
-                string hpText = $"{MathF.Ceiling(target.Health):F0} HP";
+                bool botThreat = scenario.IsMovementCombatMode && target.AiState is BotAiState.AimingTelegraph or BotAiState.FiringBurst;
+                Vector4 borderCol = botThreat ? ThemePalette.Amber : ThemePalette.BorderSubtle;
+                bgDl.AddRect(barMin - new Vector2(1f, 1f), barMax + new Vector2(1f, 1f), ImGui.GetColorU32(borderCol), 2f);
+
+                string hpText = botThreat
+                    ? $"! {MathF.Ceiling(target.Health):F0} HP"
+                    : $"{MathF.Ceiling(target.Health):F0} HP";
                 var textSize = ImGui.CalcTextSize(hpText);
-                bgDl.AddText(new Vector2(anchor.X - textSize.X * 0.5f, barMin.Y - textSize.Y - 3f), ImGui.GetColorU32(ThemePalette.TextPrimary), hpText);
+                bgDl.AddText(new Vector2(anchor.X - textSize.X * 0.5f, barMin.Y - textSize.Y - 3f),
+                    ImGui.GetColorU32(botThreat ? ThemePalette.Amber : ThemePalette.TextPrimary), hpText);
             }
         }
 
@@ -93,6 +101,44 @@ public static class PlayView
         {
             var fg = ImGui.GetForegroundDrawList();
             var center = new Vector2(viewW * 0.5f, viewH * 0.5f);
+
+            // Combat hit flash vignette + 360-degree directional incoming-fire chevron
+            if (scenario.IsMovementCombatMode)
+            {
+                if (engine.PlayerDamageFlashTimer > 0f)
+                {
+                    float flashAlpha = Math.Clamp(engine.PlayerDamageFlashTimer / 0.35f, 0f, 1f) * 0.34f;
+                    uint vignetteCol = ImGui.GetColorU32(new Vector4(0.95f, 0.14f, 0.22f, flashAlpha));
+                    float edge = 28f;
+                    fg.AddRect(new Vector2(0f, 0f), new Vector2(viewW, viewH), vignetteCol, 0f, ImDrawFlags.None, edge);
+                }
+
+                if (engine.LastDamageIndicatorTimer > 0f)
+                {
+                    Vector2 toAtk = new Vector2(
+                        engine.LastDamageSourcePos.X - camPos.X,
+                        engine.LastDamageSourcePos.Z - camPos.Z);
+                    if (toAtk.LengthSquared() > 0.0001f)
+                    {
+                        toAtk = Vector2.Normalize(toAtk);
+                        float sinYaw = MathF.Sin(engine.YawRadians);
+                        float cosYaw = MathF.Cos(engine.YawRadians);
+                        float fwdDot = toAtk.X * sinYaw + toAtk.Y * (-cosYaw);
+                        float rightDot = toAtk.X * cosYaw + toAtk.Y * sinYaw;
+                        float screenAngle = MathF.Atan2(-fwdDot, rightDot);
+
+                        float indAlpha = Math.Clamp(engine.LastDamageIndicatorTimer / 1.15f, 0f, 1f);
+                        uint indCol = ImGui.GetColorU32(new Vector4(0.98f, 0.22f, 0.28f, 0.88f * indAlpha));
+                        float ringR = 116f;
+                        var dir = new Vector2(MathF.Cos(screenAngle), MathF.Sin(screenAngle));
+                        var perp = new Vector2(-dir.Y, dir.X);
+                        var tip = center + dir * (ringR + 18f);
+                        var leftWing = center + dir * (ringR - 4f) - perp * 14f;
+                        var rightWing = center + dir * (ringR - 4f) + perp * 14f;
+                        fg.AddTriangleFilled(tip, leftWing, rightWing, indCol);
+                    }
+                }
+            }
 
             if (adsState.BlendFactor > 0.05f)
             {
@@ -110,7 +156,7 @@ public static class PlayView
                 fg.AddLine(new Vector2(center.X + bracketR, center.Y + bracketR), new Vector2(center.X + bracketR, center.Y + bracketR - tick), edgeCol, 1.5f);
 
                 // Sniper optical scope ring & stadia ticks when ADS with Sniper Rifle enabled
-                if (settings.Weapon.ShowWeapon && settings.Weapon.WeaponKind == TrainingWeaponKind.Sniper && adsState.BlendFactor > 0.55f)
+                if (activeWeapon == TrainingWeaponKind.Sniper && adsState.BlendFactor > 0.55f)
                 {
                     float scopeBlend = Math.Clamp((adsState.BlendFactor - 0.55f) / 0.45f, 0f, 1f);
                     float scopeR = MathF.Min(viewW, viewH) * 0.34f;
@@ -161,20 +207,20 @@ public static class PlayView
         if (ImGui.Begin("##hud_left", ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoSavedSettings))
         {
             ImGui.Columns(4, "##hud_cols", false);
-            ImGui.TextColored(ThemePalette.TextMuted, "SCENARIO");
+            ThemePalette.TextColored(ThemePalette.TextMuted, "SCENARIO");
             ImGui.TextUnformatted(scenario.Name);
             ImGui.NextColumn();
-            ImGui.TextColored(ThemePalette.TextMuted, "SCORE");
+            ThemePalette.TextColored(ThemePalette.TextMuted, "SCORE");
             ImGui.PushFont(imgui.MonoFont);
-            ImGui.TextColored(softAccent, m.Score.ToString("N0", CultureInfo.InvariantCulture));
+            ThemePalette.TextColored(softAccent, m.Score.ToString("N0", CultureInfo.InvariantCulture));
             ImGui.PopFont();
             ImGui.NextColumn();
-            ImGui.TextColored(ThemePalette.TextMuted, "ACCURACY");
+            ThemePalette.TextColored(ThemePalette.TextMuted, "ACCURACY");
             ImGui.PushFont(imgui.MonoFont);
-            ImGui.TextColored(ThemePalette.Emerald, string.Format(CultureInfo.InvariantCulture, "{0:F1}%", m.AccuracyPercent));
+            ThemePalette.TextColored(ThemePalette.Emerald, string.Format(CultureInfo.InvariantCulture, "{0:F1}%", m.AccuracyPercent));
             ImGui.PopFont();
             ImGui.NextColumn();
-            ImGui.TextColored(ThemePalette.TextMuted, "REACTION");
+            ThemePalette.TextColored(ThemePalette.TextMuted, "REACTION");
             ImGui.PushFont(imgui.MonoFont);
             ImGui.TextUnformatted(m.AverageReactionMs > 0 ? $"{m.AverageReactionMs:F0}ms" : "—");
             ImGui.PopFont();
@@ -195,7 +241,7 @@ public static class PlayView
                 : "REMAINING";
             float topW = ImGui.CalcTextSize(topLbl).X;
             ImGui.SetCursorPosX(MathF.Max(8f, (timeBarW - topW) * 0.5f));
-            ImGui.TextColored(adsState.BlendFactor > 0.1f ? ThemePalette.Sky : ThemePalette.TextMuted, topLbl);
+            ThemePalette.TextColored(adsState.BlendFactor > 0.1f ? ThemePalette.Sky : ThemePalette.TextMuted, topLbl);
 
             string timeStr = $"{Math.Ceiling(m.TimeRemainingSeconds):F0}s";
             ImGui.PushFont(imgui.HeadingFont);
@@ -216,7 +262,7 @@ public static class PlayView
         {
             ImGui.SetCursorPosY(18f);
             ImGui.PushFont(imgui.MonoFont);
-            ImGui.TextColored(ThemePalette.TextSecondary, $"{fps:F0} FPS | {frameMs:F1}ms");
+            ThemePalette.TextColored(ThemePalette.TextSecondary, $"{fps:F0} FPS | {frameMs:F1}ms");
             ImGui.PopFont();
             if (phase == PlayPhase.Playing)
             {
@@ -243,6 +289,38 @@ public static class PlayView
         ImGui.End();
         ImGui.PopStyleColor();
 
+        // Tactical Combat Player Vitals & Slide Strip (above bottom status bar)
+        if (scenario.IsMovementCombatMode && phase is PlayPhase.Playing or PlayPhase.Paused)
+        {
+            const float combatHudW = 390f;
+            float combatHudX = MathF.Max(margin, (viewW - combatHudW) * 0.5f);
+            ImGui.SetNextWindowPos(new Vector2(combatHudX, viewH - 98f), ImGuiCond.Always);
+            ImGui.SetNextWindowSize(new Vector2(combatHudW, 42f), ImGuiCond.Always);
+            ImGui.PushStyleColor(ImGuiCol.WindowBg, hudBg);
+            if (ImGui.Begin("##hud_combat_vitals", ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoSavedSettings))
+            {
+                float hpRatio = engine.MaxPlayerHealth > 0f ? Math.Clamp(engine.PlayerHealth / engine.MaxPlayerHealth, 0f, 1f) : 0f;
+                Vector4 hpTone = hpRatio > 0.55f ? ThemePalette.Emerald : (hpRatio > 0.25f ? ThemePalette.Amber : ThemePalette.Rose);
+
+                ImGui.PushFont(imgui.MonoFont);
+                ThemePalette.TextColored(hpTone, $"HP {MathF.Ceiling(engine.PlayerHealth):F0}/{engine.MaxPlayerHealth:F0}");
+                ImGui.SameLine(0f, 10f);
+                ImGui.PushStyleColor(ImGuiCol.PlotHistogram, hpTone);
+                ImGui.ProgressBar(hpRatio, new Vector2(148f, 16f), string.Empty);
+                ImGui.PopStyleColor();
+                ImGui.SameLine(0f, 12f);
+                if (engine.IsSliding)
+                    ThemePalette.TextColored(ThemePalette.Sky, "SLIDING");
+                else if (engine.SlideCooldownTimer > 0f)
+                    ThemePalette.TextColored(ThemePalette.Amber, $"SLIDE {engine.SlideCooldownTimer:F1}s");
+                else
+                    ThemePalette.TextColored(ThemePalette.Emerald, "SLIDE READY");
+                ImGui.PopFont();
+            }
+            ImGui.End();
+            ImGui.PopStyleColor();
+        }
+
         // Bottom Status Strip
         ImGui.SetNextWindowPos(new Vector2(margin, viewH - 50f), ImGuiCond.Always);
         ImGui.SetNextWindowSize(new Vector2(viewW - margin * 2f, 36f), ImGuiCond.Always);
@@ -251,17 +329,21 @@ public static class PlayView
         {
             ImGui.PushFont(imgui.MonoFont);
             string hsSummary = scenario.VisualKind == TargetVisualKind.Bot ? $"  ·  Headshots {m.Headshots}" : string.Empty;
-            ImGui.TextColored(ThemePalette.TextSecondary,
-                $"Hits {m.Hits}  ·  Misses {m.Misses}  ·  Elims {m.TargetsDestroyed}{hsSummary}  ·  {m.HitsPerMinute:F1} HPM");
+            string combatDeathSummary = scenario.IsMovementCombatMode ? $"  ·  Downs {engine.PlayerDeaths}" : string.Empty;
+            ThemePalette.TextColored(ThemePalette.TextSecondary,
+                $"Hits {m.Hits}  ·  Misses {m.Misses}  ·  Elims {m.TargetsDestroyed}{hsSummary}{combatDeathSummary}  ·  {m.HitsPerMinute:F1} HPM");
             ImGui.PopFont();
 
+            string moveHint = scenario.IsMovementCombatMode
+                ? $"{settings.Movement.MoveForwardKey}/{settings.Movement.MoveLeftKey}/{settings.Movement.MoveBackwardKey}/{settings.Movement.MoveRightKey} Move · {settings.Movement.SlideKey} Slide · {settings.Movement.JumpKey} Jump · "
+                : string.Empty;
             string adsHint = settings.Ads.Enabled
                 ? $"{FormatAdsBind(settings.Ads.ActivationButton)} ADS ({settings.Ads.Mode}) · "
                 : string.Empty;
-            string hint = $"{adsHint}Raw Input · Esc/P Pause · R Restart";
+            string hint = $"{moveHint}{adsHint}{WeaponCatalog.GetDisplayName(activeWeapon)} · Esc/P Pause · R Restart";
             float hw = ImGui.CalcTextSize(hint).X;
             ImGui.SameLine(MathF.Max(420f, viewW - hw - 56f));
-            ImGui.TextColored(ThemePalette.TextMuted, hint);
+            ThemePalette.TextColored(ThemePalette.TextMuted, hint);
         }
         ImGui.End();
         ImGui.PopStyleColor();
@@ -273,25 +355,25 @@ public static class PlayView
         {
             var resolvedMap = ArenaMapCatalog.ResolveForScenario(scenario, settings.SelectedMapId);
             ImGui.SetNextWindowPos(new Vector2(viewW * 0.5f, viewH * 0.5f), ImGuiCond.Always, new Vector2(0.5f, 0.5f));
-            ImGui.SetNextWindowSize(new Vector2(520f, 366f), ImGuiCond.Always);
+            ImGui.SetNextWindowSize(new Vector2(540f, 384f), ImGuiCond.Always);
             ImGui.PushStyleColor(ImGuiCol.WindowBg, ThemePalette.BgCard);
             if (ImGui.Begin("##play_ready", ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoSavedSettings))
             {
-                ThemePalette.DrawTopAccentStripe(ImGui.GetWindowDrawList(), ImGui.GetWindowPos(), 520f, accent, 2f);
-                ImGui.TextColored(ThemePalette.DifficultyColor(scenario.Difficulty), $"{scenario.Category.ToUpperInvariant()} · {scenario.Difficulty.ToUpperInvariant()}");
-                ImGui.SameLine(270f);
-                ImGui.TextColored(ThemePalette.Emerald, "ORBAIM Anti-Cheat Shield Active");
+                ThemePalette.DrawTopAccentStripe(ImGui.GetWindowDrawList(), ImGui.GetWindowPos(), 540f, accent, 2f);
+                ThemePalette.TextColored(ThemePalette.DifficultyColor(scenario.Difficulty), $"{scenario.Category.ToUpperInvariant()} · {scenario.Difficulty.ToUpperInvariant()}");
+                ImGui.SameLine(280f);
+                ThemePalette.TextColored(ThemePalette.Emerald, "ORBAIM Anti-Cheat Shield Active");
                 ImGui.PushFont(imgui.DisplayFont);
                 ImGui.TextUnformatted(scenario.Name);
                 ImGui.PopFont();
-                ImGui.PushTextWrapPos(476f);
-                ImGui.TextColored(ThemePalette.TextSecondary, scenario.Description);
+                ImGui.PushTextWrapPos(496f);
+                ThemePalette.TextColored(ThemePalette.TextSecondary, scenario.Description);
                 ImGui.PopTextWrapPos();
                 ImGui.Spacing();
 
                 // Quick Map & Training Weapon Selector Row
                 string mapBtnText = $"Map: {resolvedMap.Name}";
-                if (ThemePalette.SecondaryButton(mapBtnText, new Vector2(232f, 28f)) && onMapChanged is not null)
+                if (ThemePalette.SecondaryButton(mapBtnText, new Vector2(242f, 28f)) && onMapChanged is not null)
                 {
                     int curIdx = -1;
                     for (int i = 0; i < ArenaMapCatalog.All.Count; i++)
@@ -306,34 +388,40 @@ public static class PlayView
                     onMapChanged(nextMap.Id.ToString());
                 }
                 ImGui.SameLine(0, 8f);
+
                 string weaponLabel = !settings.Weapon.ShowWeapon || settings.Weapon.WeaponKind == TrainingWeaponKind.None
                     ? "Weapon: Hidden"
-                    : (settings.Weapon.WeaponKind == TrainingWeaponKind.Sniper ? "Weapon: Sniper Rifle" : "Weapon: Assault Rifle");
-                if (ThemePalette.SecondaryButton(weaponLabel, new Vector2(232f, 28f)) && onWeaponChanged is not null)
+                    : settings.Weapon.AutoMatchScenario
+                        ? $"Weapon: Auto ({WeaponCatalog.GetDisplayName(activeWeapon)})"
+                        : $"Weapon: {WeaponCatalog.GetDisplayName(activeWeapon)}";
+                if (ThemePalette.SecondaryButton(weaponLabel, new Vector2(242f, 28f)) && onWeaponChanged is not null)
                 {
-                    WeaponViewmodelSettings nextWeapon = !settings.Weapon.ShowWeapon || settings.Weapon.WeaponKind == TrainingWeaponKind.None
-                        ? settings.Weapon with { ShowWeapon = true, WeaponKind = TrainingWeaponKind.AssaultRifle }
-                        : settings.Weapon.WeaponKind == TrainingWeaponKind.AssaultRifle
-                            ? settings.Weapon with { ShowWeapon = true, WeaponKind = TrainingWeaponKind.Sniper }
-                            : settings.Weapon with { ShowWeapon = false, WeaponKind = TrainingWeaponKind.None };
-                    onWeaponChanged(nextWeapon);
+                    onWeaponChanged(CycleWeaponSetting(settings.Weapon));
+                }
+
+                if (scenario.IsMovementCombatMode)
+                {
+                    ImGui.Spacing();
+                    ThemePalette.TextColored(
+                        ThemePalette.Sky,
+                        $"Controls: Move ({settings.Movement.MoveForwardKey}/{settings.Movement.MoveLeftKey}/{settings.Movement.MoveBackwardKey}/{settings.Movement.MoveRightKey}) · Slide ({settings.Movement.SlideKey}) · Jump ({settings.Movement.JumpKey})");
                 }
                 ImGui.Spacing();
 
-                float miniW = 152f;
-                ThemePalette.DrawStatCard("rdy_dur", "Duration", $"{scenario.DurationSeconds}s", "Ranked active", ThemePalette.TextPrimary, imgui, miniW, 86f, accent);
+                float miniW = 158f;
+                ThemePalette.DrawStatCard("rdy_dur", "Duration", $"{scenario.DurationSeconds}s", "Ranked active", ThemePalette.TextPrimary, imgui, miniW, 84f, accent);
                 ImGui.SameLine();
                 string tgtSub = scenario.VisualKind == TargetVisualKind.Bot ? $"{scenario.BotMaxHp:F0} HP Bots" : "Concurrent";
-                ThemePalette.DrawStatCard("rdy_cnt", "Targets", $"{scenario.TargetCount}", tgtSub, ThemePalette.TextPrimary, imgui, miniW, 86f, softAccent);
+                ThemePalette.DrawStatCard("rdy_cnt", "Targets", $"{scenario.TargetCount}", tgtSub, ThemePalette.TextPrimary, imgui, miniW, 84f, softAccent);
                 ImGui.SameLine();
                 string adsSub = settings.Ads.Enabled ? $"{FormatAdsBind(settings.Ads.ActivationButton)} ({settings.Ads.Mode})" : "ADS Off";
-                ThemePalette.DrawStatCard("rdy_fov", "FOV / ADS", $"{settings.Fov:F0}°", adsSub, ThemePalette.Sky, imgui, miniW, 86f, ThemePalette.Sky);
+                ThemePalette.DrawStatCard("rdy_fov", "FOV / ADS", $"{settings.Fov:F0}°", adsSub, ThemePalette.Sky, imgui, miniW, 84f, ThemePalette.Sky);
                 ImGui.Spacing();
 
-                if (ThemePalette.PrimaryButton("Start Drill (Space / Enter)", settings.AccentPreset, new Vector2(334f, 38f)))
+                if (ThemePalette.PrimaryButton("Start Drill (Space / Enter)", settings.AccentPreset, new Vector2(348f, 38f)))
                     onStartDrill();
                 ImGui.SameLine();
-                if (ThemePalette.SecondaryButton("Scenarios", new Vector2(130f, 38f)))
+                if (ThemePalette.SecondaryButton("Scenarios", new Vector2(138f, 38f)))
                     onExitToTraining();
             }
             ImGui.End();
@@ -350,7 +438,7 @@ public static class PlayView
                 ImGui.PushFont(imgui.HeadingFont);
                 ImGui.TextUnformatted("Session Paused");
                 ImGui.PopFont();
-                ImGui.TextColored(ThemePalette.TextSecondary, scenario.Name);
+                ThemePalette.TextColored(ThemePalette.TextSecondary, scenario.Name);
                 ImGui.Spacing();
 
                 ThemePalette.DrawStatCard("ps_sc", "Score", m.Score.ToString("N0", CultureInfo.InvariantCulture), "Current", softAccent, imgui, 169f, 88f, accent);
@@ -382,11 +470,11 @@ public static class PlayView
                 bool acClean = lastAntiCheatReport is null || lastAntiCheatReport.IsRankedEligible;
                 Vector4 topCol = acClean ? ThemePalette.Emerald : ThemePalette.Rose;
                 ThemePalette.DrawTopAccentStripe(ImGui.GetWindowDrawList(), ImGui.GetWindowPos(), 536f, topCol, 2f);
-                ImGui.TextColored(topCol, acClean ? "Saved to SQLite · Anti-Cheat Verified" : "Saved to SQLite · Anti-Cheat Flagged");
+                ThemePalette.TextColored(topCol, acClean ? "Saved to SQLite · Anti-Cheat Verified" : "Saved to SQLite · Anti-Cheat Flagged");
                 if (m.IsPersonalBest)
                 {
                     ImGui.SameLine(356f);
-                    ImGui.TextColored(ThemePalette.Amber, "PERSONAL RECORD");
+                    ThemePalette.TextColored(ThemePalette.Amber, "PERSONAL RECORD");
                 }
                 ImGui.PushFont(imgui.DisplayFont);
                 ImGui.TextUnformatted($"{m.ScenarioName} Complete");
@@ -409,12 +497,12 @@ public static class PlayView
                         Vector4 deltaCol = !lastEloOutcome.Applied
                             ? ThemePalette.TextMuted
                             : (lastEloOutcome.EloDelta >= 0 ? ThemePalette.Emerald : ThemePalette.Rose);
-                        ImGui.TextColored(lastEloOutcome.RankAfter.AccentColor, $"{lastEloOutcome.RankAfter.DisplayName} ({lastEloOutcome.EloAfter:N0} ELO)");
+                        ThemePalette.TextColored(lastEloOutcome.RankAfter.AccentColor, $"{lastEloOutcome.RankAfter.DisplayName} ({lastEloOutcome.EloAfter:N0} ELO)");
                         float deltaW = ImGui.CalcTextSize(deltaLabel).X;
                         ImGui.SameLine(MathF.Max(310f, 490f - deltaW - 16f));
-                        ImGui.TextColored(deltaCol, deltaLabel);
+                        ThemePalette.TextColored(deltaCol, deltaLabel);
                         ImGui.PushTextWrapPos(476f);
-                        ImGui.TextColored(acClean ? ThemePalette.TextSecondary : ThemePalette.Rose, lastEloOutcome.Reason);
+                        ThemePalette.TextColored(acClean ? ThemePalette.TextSecondary : ThemePalette.Rose, lastEloOutcome.Reason);
                         ImGui.PopTextWrapPos();
                         ImGui.EndGroup();
                     }
@@ -447,6 +535,24 @@ public static class PlayView
             ImGui.PopStyleColor();
         }
         ImGui.PopStyleVar();
+    }
+
+    private static WeaponViewmodelSettings CycleWeaponSetting(WeaponViewmodelSettings cur)
+    {
+        if (!cur.ShowWeapon || cur.WeaponKind == TrainingWeaponKind.None)
+            return cur with { ShowWeapon = true, AutoMatchScenario = true, WeaponKind = TrainingWeaponKind.AssaultRifle };
+
+        if (cur.AutoMatchScenario)
+            return cur with { ShowWeapon = true, AutoMatchScenario = false, WeaponKind = TrainingWeaponKind.AssaultRifle };
+
+        return cur.WeaponKind switch
+        {
+            TrainingWeaponKind.AssaultRifle => cur with { ShowWeapon = true, AutoMatchScenario = false, WeaponKind = TrainingWeaponKind.Sniper },
+            TrainingWeaponKind.Sniper => cur with { ShowWeapon = true, AutoMatchScenario = false, WeaponKind = TrainingWeaponKind.Pistol },
+            TrainingWeaponKind.Pistol => cur with { ShowWeapon = true, AutoMatchScenario = false, WeaponKind = TrainingWeaponKind.Smg },
+            TrainingWeaponKind.Smg => cur with { ShowWeapon = true, AutoMatchScenario = false, WeaponKind = TrainingWeaponKind.Shotgun },
+            _ => cur with { ShowWeapon = false, AutoMatchScenario = false, WeaponKind = TrainingWeaponKind.None }
+        };
     }
 
     private static string FormatAdsBind(AdsActivationButton button) => button switch

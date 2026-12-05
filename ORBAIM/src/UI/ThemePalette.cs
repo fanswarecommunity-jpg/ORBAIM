@@ -661,6 +661,16 @@ public static class ThemePalette
                 dl.AddLine(scopeC - new Vector2(0f, 18f), scopeC + new Vector2(0f, 18f), gridCol, 1f);
                 break;
             }
+            case ScenarioKind.TacticalSlideCombat:
+            {
+                // Motion slide streaks + flanking bots & incoming tracer
+                DrawBotSilhouette(center + new Vector2(-w * 0.24f, h * 0.25f), 0.85f, 0.85f);
+                DrawBotSilhouette(center + new Vector2(w * 0.24f, h * 0.22f), 0.75f, 0.50f);
+                uint tracer = ImGui.GetColorU32(Rose);
+                dl.AddLine(center + new Vector2(w * 0.20f, -6f), center + new Vector2(-w * 0.05f, 4f), tracer, 1.6f);
+                dl.AddLine(center + new Vector2(-w * 0.30f, h * 0.28f), center + new Vector2(w * 0.08f, h * 0.28f), skyLine, 2.0f);
+                break;
+            }
             default:
             {
                 dl.AddRect(center - new Vector2(18f, 12f), center + new Vector2(18f, 12f), skyLine, 3f, ImDrawFlags.None, 1.3f);

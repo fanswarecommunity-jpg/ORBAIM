@@ -111,23 +111,33 @@ public sealed class RankAndUpdaterTests
     {
         Assert.True(UpdateManifestLogic.TryParseSemver("1.0.2+abc1234", out var v102));
         Assert.Equal(new Version(1, 0, 2), v102);
+        Assert.True(UpdateManifestLogic.TryParseSemver("1.0.4-beta+deadbeef", out var v104, out string pre104));
+        Assert.Equal(new Version(1, 0, 4), v104);
+        Assert.Equal("beta", pre104);
+
         Assert.True(UpdateManifestLogic.IsNewerVersion("1.0.2", "v1.0.3"));
+        Assert.True(UpdateManifestLogic.IsNewerVersion("1.0.3", "v1.0.4-beta"));
+        Assert.True(UpdateManifestLogic.IsNewerVersion("1.0.4-beta", "v1.0.4"));
+        Assert.False(UpdateManifestLogic.IsNewerVersion("1.0.4-beta", "v1.0.4-beta"));
+        Assert.False(UpdateManifestLogic.IsNewerVersion("1.0.4-beta", "v1.0.3"));
         Assert.False(UpdateManifestLogic.IsNewerVersion("1.0.3", "v1.0.3"));
         Assert.False(UpdateManifestLogic.IsNewerVersion("1.0.3", "v1.0.2"));
+        Assert.True(UpdateManifestLogic.CompareVersions("1.0.3", "1.0.4-beta") < 0);
+        Assert.True(UpdateManifestLogic.CompareVersions("1.0.4-beta", "1.0.4") < 0);
 
         Assert.Equal(
-            "v1.0.3",
-            UpdateManifestLogic.ExtractTagFromLocation("https://github.com/fanswarecommunity-jpg/ORBAIM/releases/tag/v1.0.3"));
+            "v1.0.4-beta",
+            UpdateManifestLogic.ExtractTagFromLocation("https://github.com/fanswarecommunity-jpg/ORBAIM/releases/tag/v1.0.4-beta"));
         Assert.Equal(
             "releases",
             UpdateManifestLogic.ExtractTagFromLocation("https://github.com/fanswarecommunity-jpg/ORBAIM/releases"));
 
         const string sums = """
             0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  ORBAIM-Portable.zip
-            fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210 *ORBAIM-Setup-v1.0.3.exe
+            fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210 *ORBAIM-Setup-v1.0.4-beta.exe
             """;
-        Assert.True(UpdateManifestLogic.TryExtractInstallerEntry(sums, "v1.0.3", out string fileName, out string sha));
-        Assert.Equal("ORBAIM-Setup-v1.0.3.exe", fileName);
+        Assert.True(UpdateManifestLogic.TryExtractInstallerEntry(sums, "v1.0.4-beta", out string fileName, out string sha));
+        Assert.Equal("ORBAIM-Setup-v1.0.4-beta.exe", fileName);
         Assert.Equal("fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210", sha);
     }
 

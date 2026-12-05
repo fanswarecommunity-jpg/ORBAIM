@@ -96,7 +96,7 @@ public static class HomeView
                 ImGui.Dummy(new Vector2(0, 6f));
                 ThemePalette.TextWrappedColored(
                     ThemePalette.TextSecondary,
-                    "Native OpenGL 3D training across 5 Arena Maps with Assault Rifle / Sniper viewmodels, Dummy & Sniper Bots, Anti-Cheat verified Ranked ELO (No Rank to Online Archnemesis Top 100 - #1), ADS, Overlay, and Config Lab.");
+                    $"Native OpenGL 3D training across {ArenaMapCatalog.All.Count} lit Arena Maps with 5 auto-matched weapons, Move & Slide 360° Combat Bots, Anti-Cheat Ranked ELO, ADS, Overlay, and Config Lab.");
 
                 const float ctaH = 36f;
                 const float ctaGap = 8f;
@@ -152,14 +152,14 @@ public static class HomeView
 
         ImGui.Dummy(new Vector2(0, ThemePalette.SpaceMd));
 
-        // 2. Spotlight Scenarios (Gridshot, Dummy Practice Bots, Sniper Practice Bots, Tracking)
+        // 2. Spotlight Scenarios (Gridshot, Tactical Slide & Combat, Dummy Practice Bots, Sniper Practice Bots)
         float headerStartX = ImGui.GetCursorPosX();
         const float browseBtnW = 156f;
         ImGui.BeginGroup();
         ImGui.PushFont(imgui.HeadingFont);
         ImGui.TextUnformatted("Featured Training Scenarios");
         ImGui.PopFont();
-        ThemePalette.TextColored(ThemePalette.TextSecondary, "Includes Dummy Practice tracking bots with live HP bars and Sniper Practice headshot bots.");
+        ThemePalette.TextColored(ThemePalette.TextSecondary, "Move & slide 360° Tactical Combat, Dummy tracking bots with live HP, and Sniper headshot bots.");
         ImGui.EndGroup();
 
         ImGui.SameLine(headerStartX + MathF.Max(280f, availW - browseBtnW));
@@ -171,9 +171,9 @@ public static class HomeView
         ScenarioConfig[] spotlight =
         [
             ScenarioPresets.All.First(s => s.Kind == ScenarioKind.Gridshot),
+            ScenarioPresets.All.First(s => s.Kind == ScenarioKind.TacticalSlideCombat),
             ScenarioPresets.All.First(s => s.Kind == ScenarioKind.DummyPractice),
             ScenarioPresets.All.First(s => s.Kind == ScenarioKind.SniperPractice),
-            ScenarioPresets.All.First(s => s.Kind == ScenarioKind.Tracking),
         ];
 
         const float scGap = 12f;

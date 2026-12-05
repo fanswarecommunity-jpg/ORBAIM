@@ -1,4 +1,5 @@
 using OpenTK.Mathematics;
+using ORBAIM.Core;
 using ORBAIM.Input;
 using ORBAIM.Scenarios;
 using ORBAIM.Training;
@@ -9,9 +10,9 @@ namespace ORBAIM.Tests;
 public sealed class TrainingEngineTests
 {
     [Fact]
-    public void StartsAllTwelveScenarios_WithExpectedTargetCounts()
+    public void StartsAllThirteenScenarios_WithExpectedTargetCounts()
     {
-        Assert.Equal(12, ScenarioPresets.All.Count);
+        Assert.Equal(13, ScenarioPresets.All.Count);
         var engine = new TrainingEngine();
 
         foreach (var preset in ScenarioPresets.All)
@@ -118,6 +119,79 @@ public sealed class TrainingEngineTests
         engine.Update(0.016f, 0, 0, firePressed: true, fireHeld: false);
         Assert.True(engine.Metrics.Headshots >= 1);
         Assert.Equal(2, engine.Metrics.TargetsDestroyed);
+    }
+
+    [Fact]
+    public void TacticalSlideCombat_SupportsMoveSlideAndCombatBots()
+    {
+        var engine = new TrainingEngine();
+        var combat = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.TacticalSlideCombat);
+        engine.Start(combat);
+
+        Assert.Equal(4, engine.ActiveTargets.Count);
+        Assert.Equal(100f, engine.PlayerHealth);
+
+        bool slid = false;
+        bool playerHit = false;
+        engine.SlideOccurred += () => slid = true;
+        engine.PlayerDamaged += () => playerHit = true;
+
+        // Forward + tactical slide drop lowers eye height and translates along -Z
+        for (int i = 0; i < 10; i++)
+        {
+            var slideMove = new MoveInputState(
+                Forward: true,
+                Backward: false,
+                Left: false,
+                Right: false,
+                SlidePressed: i == 0,
+                SlideHeld: true,
+                JumpPressed: false,
+                ActiveWeapon: TrainingWeaponKind.AssaultRifle);
+            engine.Update(0.016f, 0, 0, firePressed: false, fireHeld: false, slideMove);
+        }
+
+        Assert.True(slid);
+        Assert.True(engine.IsSliding);
+        Assert.True(engine.PlayerPosition.Z < -0.2f);
+        Assert.True(engine.PlayerPosition.Y < TrainingEngine.StandEyeHeight - 0.1f);
+
+        // Place one tactical bot in clear front lane and stand up so enemy projectiles land cleanly after initial invuln
+        var leadBot = engine.ActiveTargets[0];
+        leadBot.Position = new Vector3(engine.PlayerPosition.X, 1.52f, engine.PlayerPosition.Z - 6.5f);
+        leadBot.FireCooldownTimer = 0.05f;
+
+        var idleMove = new MoveInputState(false, false, false, false, false, false, false);
+        for (int i = 0; i < 160; i++)
+        {
+            engine.Update(0.02f, 0, 0, firePressed: false, fireHeld: false, idleMove);
+            if (playerHit) break;
+        }
+
+        Assert.True(playerHit);
+        Assert.True(engine.PlayerHealth < 100f);
+        Assert.True(engine.LastDamageIndicatorTimer > 0f);
+    }
+
+    [Fact]
+    public void ShotgunSpreadBlast_CanHitTargetsWithMultiPelletCone()
+    {
+        var engine = new TrainingEngine();
+        var speed = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.SpeedTraining);
+        engine.Start(speed);
+
+        var target = engine.ActiveTargets[0];
+        Vector3 dir = Vector3.Normalize(target.Position - new Vector3(0f, 1.75f, 0f));
+        engine.YawRadians = MathF.Atan2(dir.X, -dir.Z);
+        engine.PitchRadians = MathF.Asin(dir.Y);
+
+        var move = new MoveInputState(false, false, false, false, false, false, false, ActiveWeapon: TrainingWeaponKind.Shotgun);
+        engine.Update(0.016f, 0, 0, firePressed: true, fireHeld: false, move);
+
+        Assert.Equal(1, engine.Metrics.Hits);
+        Assert.Equal(1, engine.Metrics.TargetsDestroyed);
+        Assert.True(engine.Metrics.Score > 0);
+        Assert.Contains(engine.Sparks, s => s.Active);
     }
 
     [Fact]

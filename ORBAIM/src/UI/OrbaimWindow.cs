@@ -153,6 +153,8 @@ public sealed class OrbaimWindow : GameWindow
 
         _engine.HitOccurred += destroyed => _sound.PlayHit(destroyed);
         _engine.MissOccurred += () => _sound.PlayMiss();
+        _engine.SlideOccurred += () => _sound.PlaySlide();
+        _engine.PlayerDamaged += () => _sound.PlayDamage();
         _engine.SessionCompleted += HandleSessionCompleted;
         _engine.PreparePreview(_selectedScenario);
 
@@ -232,7 +234,28 @@ public sealed class OrbaimWindow : GameWindow
             bool firePressed = rawState.LeftJustPressed || (!_rawInput.IsRegistered && MouseState.IsButtonPressed(MouseButton.Left));
             bool fireHeld = rawState.LeftDown || MouseState.IsButtonDown(MouseButton.Left);
 
-            _engine.Update(_frameDelta, yawDelta, pitchDelta, firePressed, fireHeld);
+            var mv = _settings.Movement;
+            var fwdKey = ParseMovementKey(mv.MoveForwardKey, Keys.W);
+            var backKey = ParseMovementKey(mv.MoveBackwardKey, Keys.S);
+            var leftKey = ParseMovementKey(mv.MoveLeftKey, Keys.A);
+            var rightKey = ParseMovementKey(mv.MoveRightKey, Keys.D);
+            var slideKey = ParseMovementKey(mv.SlideKey, Keys.LeftControl);
+            var jumpKey = ParseMovementKey(mv.JumpKey, Keys.Space);
+            var activeWeapon = WeaponCatalog.ResolveForScenario(_selectedScenario, _settings.Weapon);
+
+            var moveInput = new MoveInputState(
+                Forward: KeyboardState.IsKeyDown(fwdKey),
+                Backward: KeyboardState.IsKeyDown(backKey),
+                Left: KeyboardState.IsKeyDown(leftKey),
+                Right: KeyboardState.IsKeyDown(rightKey),
+                SlidePressed: KeyboardState.IsKeyPressed(slideKey),
+                SlideHeld: KeyboardState.IsKeyDown(slideKey),
+                JumpPressed: KeyboardState.IsKeyPressed(jumpKey),
+                MoveSpeed: mv.MoveSpeed,
+                SlideBoostSpeed: mv.SlideBoostSpeed,
+                ActiveWeapon: activeWeapon);
+
+            _engine.Update(_frameDelta, yawDelta, pitchDelta, firePressed, fireHeld, moveInput);
         }
         else
         {
@@ -633,7 +656,10 @@ public sealed class OrbaimWindow : GameWindow
                             onDownloadInstallUpdate: () => _autoUpdater.DownloadAndLaunchAsync(() => _pendingUiActions.Enqueue(ForceExitApplication)),
                             antiCheatReport: _lastAntiCheatReport,
                             rankedProfile: _rankedProfile,
-                            onRefreshOnlineBoard: TriggerOnlineRefresh);
+                            onRefreshOnlineBoard: TriggerOnlineRefresh,
+                            releaseCatalog: _autoUpdater.GetReleaseCatalogSnapshot(),
+                            onFetchReleases: () => _autoUpdater.FetchAvailableReleasesAsync(),
+                            onInstallSpecificRelease: rel => _autoUpdater.DownloadAndLaunchSpecificReleaseAsync(rel, () => _pendingUiActions.Enqueue(ForceExitApplication)));
                         break;
                 }
             }
@@ -1069,10 +1095,27 @@ public sealed class OrbaimWindow : GameWindow
         _ => "ORBAIM"
     };
 
+    private static Keys ParseMovementKey(string? rawKey, Keys fallback)
+    {
+        if (!string.IsNullOrWhiteSpace(rawKey) &&
+            Enum.TryParse<Keys>(rawKey.Trim(), ignoreCase: true, out var parsed) &&
+            parsed != Keys.Unknown)
+        {
+            return parsed;
+        }
+        return fallback;
+    }
+
     protected override void OnKeyDown(KeyboardKeyEventArgs e)
     {
         base.OnKeyDown(e);
         _imgui?.KeyEvent(e.Key, isDown: true);
+
+        if (_activeNav == NavSection.Settings && _settingsView.IsCapturingKeybind)
+        {
+            if (_settingsView.TryHandleKeybindCapture(e.Key))
+                return;
+        }
 
         if (_activeNav == NavSection.Play)
         {

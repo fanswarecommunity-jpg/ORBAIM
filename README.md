@@ -11,13 +11,13 @@ ORBAIM is a native Windows desktop aim training and crosshair overlay applicatio
 
 ## Key Features
 
-- **3D Aim Training Engine & 5 Arena Maps**: OpenGL 3.3 Core arena with Raw Input mouse capture, configurable FOV, 5 selectable 3D environments (`Obsidian Grid`, `Cobalt Bunker`, `Helios Overpass`, `Cyber Range`, `Monolith Courtyard`), toggleable first-person `Assault Rifle` & `Sniper Rifle` training viewmodels, hit sparks, and low-latency procedural Win32 PCM audio feedback.
-- **12 Training Scenarios (Including Tactical Bots)**: `Gridshot`, `Microshot`, `Sixshot`, `Flicking`, `Tracking`, `Reactive Tracking`, `Target Switching`, `Precision`, `Speed Training`, `Dummy Practice` (250 HP strafing bots with floating HP bars), `Sniper Practice` (headshot-multiplier peeking bots), and `Custom Scenario`.
+- **3D Aim Training Engine & 9 Lit Arena Maps**: OpenGL 3.3 Core arena with sky-dome gradients, directional/ambient lighting, distance fog, Raw Input mouse capture, configurable FOV, 9 selectable 3D environments (`Obsidian Grid`, `Cobalt Bunker`, `Helios Overpass`, `Cyber Range`, `Monolith Courtyard`, `Crimson Foundry`, `Arctic Observatory`, `Verdant Atrium`, `Nocturne District`), 5 auto-matched or manually selectable weapon viewmodels (`Assault Rifle`, `Sniper Rifle`, `Tactical Pistol`, `Tactical SMG`, `Combat Shotgun`), hit sparks, and low-latency procedural Win32 PCM audio feedback.
+- **13 Training Scenarios (Including 360° Move & Slide Combat Bots)**: `Gridshot`, `Microshot`, `Sixshot`, `Flicking`, `Tracking`, `Reactive Tracking`, `Target Switching`, `Precision`, `Speed Training`, `Dummy Practice` (250 HP strafing bots), `Sniper Practice` (headshot-multiplier peeking bots), `Tactical Slide & Combat` (first-person WASD/slide movement around cover with configurable keybinds and 360° flanking bots that fire back from front and behind), and `Custom Scenario`.
 - **Anti-Cheat Fair-Play Shield & Competitive Ranked ELO**: Hardware `WM_INPUT` authenticity validation, monotonic vs wall clock drift checks, click/reaction cadence inspection, and SHA-256 SQLite tamper seals guarding offline ELO (`No Rank` silver emblem, `Bronze 1–3`, `Silver 1–3`, `Gold 1–3`, `Platinum 1–3`, `Diamond 1–3`, `Onyx 1–3`, `Nemesis`, and `Archnemesis`) plus an exclusive **Online Rank** leaderboard for verified `Archnemesis` (`#100 – #1`) players.
 - **Right-Click ADS Aiming**: Dedicated ADS sensitivity multiplier, smooth zoom FOV transition, optical scope reticle for Sniper Rifle ADS, and hold or toggle ADS behavior.
 - **External Crosshair Overlay**: Transparent, click-through overlay over running games with automatic Windows foreground process detection, per-game crosshair profiles, and custom executable paths.
 - **Crosshair Studio & Configuration Lab**: Interactive reticle designer plus a read-only Configuration Lab for inspecting, decoding (`Reverse + ASCII -1`), diffing, and exporting game configuration files.
-- **Offline SQLite Persistence, System Tray & Built-in AutoUpdater**: Stores training history, ranked ratings, leaderboards, crosshair presets, overlay bindings, and settings in `%LOCALAPPDATA%\ORBAIM\orbaim.db` with System Tray controls and SHA-256 verified in-app updates from GitHub Releases.
+- **Offline SQLite Persistence, System Tray & AutoUpdater with Opt-In Downgrades**: Stores training history, ranked ratings, leaderboards, crosshair presets, overlay bindings, and settings in `%LOCALAPPDATA%\ORBAIM\orbaim.db` with System Tray controls, SHA-256 verified updates, and an explicit opt-in release switcher/downgrade tool.
 
 ---
 
@@ -37,7 +37,7 @@ ORBAIM is a native Windows desktop aim training and crosshair overlay applicatio
 1. Download the latest `ORBAIM-Setup-vX.Y.Z.exe` from the [ORBAIM Download Page](https://fanswarecommunity-jpg.github.io/ORBAIM/) or [GitHub Releases](https://github.com/fanswarecommunity-jpg/ORBAIM/releases).
 2. *(Optional)* Verify the SHA-256 digest against the attached `SHA256SUMS.txt`:
    ```powershell
-   Get-FileHash .\ORBAIM-Setup-v1.0.4.exe -Algorithm SHA256
+   Get-FileHash .\ORBAIM-Setup-v1.0.4-beta.exe -Algorithm SHA256
    ```
 3. Run `ORBAIM-Setup-vX.Y.Z.exe`, choose your install folder (defaults to `%LOCALAPPDATA%\Programs\ORBAIM` or Program Files), and optionally enable the desktop shortcut.
 
@@ -94,10 +94,10 @@ Or push a semantic version tag directly:
 
 ```powershell
 git add -A
-git commit -m "Publish ORBAIM v1.0.4"
+git commit -m "Publish ORBAIM v1.0.4-beta"
 git push origin main
-git tag v1.0.4
-git push origin v1.0.4
+git tag v1.0.4-beta
+git push origin v1.0.4-beta
 ```
 
 The `.github/workflows/release.yml` workflow builds on `windows-latest`, runs the `ORBAIM.Tests` xUnit suite, compiles `Installer\ORBAIM.iss`, computes `SHA256SUMS.txt`, and publishes both assets to [GitHub Releases](https://github.com/fanswarecommunity-jpg/ORBAIM/releases). You can also trigger it manually via **Actions → Build & Publish ORBAIM Windows Release → Run workflow**.

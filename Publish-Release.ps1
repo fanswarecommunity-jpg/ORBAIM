@@ -27,8 +27,8 @@ try {
     }
 
     $semver = $Version.Trim().TrimStart('v', 'V')
-    if ($semver -notmatch '^\d+\.\d+\.\d+$') {
-        throw "Invalid version '$Version'. Expected X.Y.Z."
+    if ($semver -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') {
+        throw "Invalid version '$Version'. Expected X.Y.Z or X.Y.Z-prerelease."
     }
     $tag = "v$semver"
 

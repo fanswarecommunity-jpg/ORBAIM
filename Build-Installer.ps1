@@ -87,16 +87,17 @@ try {
         }
     }
     $Version = $Version.Trim().TrimStart('v', 'V')
-    if ($Version -notmatch '^\d+\.\d+\.\d+$') {
-        throw "Version '$Version' must follow semantic version format X.Y.Z."
+    if ($Version -notmatch '^(\d+\.\d+\.\d+)(?:-[0-9A-Za-z.-]+)?$') {
+        throw "Version '$Version' must follow semantic version format X.Y.Z or X.Y.Z-prerelease."
     }
-    Write-Host "Target version: v$Version"
+    $NumericVersion = $Matches[1]
+    Write-Host "Target version: v$Version (numeric PE: $NumericVersion)"
 
     Write-Stage '2. Restoring and Building ORBAIM (Release)'
     & dotnet restore $SlnPath
     if ($LASTEXITCODE -ne 0) { throw "dotnet restore failed with exit code $LASTEXITCODE" }
 
-    & dotnet build $SlnPath -c Release --no-restore "-p:Version=$Version"
+    & dotnet build $SlnPath -c Release --no-restore "-p:Version=$Version" "-p:AssemblyVersion=$NumericVersion.0" "-p:FileVersion=$NumericVersion.0"
     if ($LASTEXITCODE -ne 0) { throw "dotnet build failed with exit code $LASTEXITCODE" }
 
     if (-not $SkipTests) {
@@ -121,6 +122,8 @@ try {
         -r win-x64 `
         --self-contained true `
         "-p:Version=$Version" `
+        "-p:AssemblyVersion=$NumericVersion.0" `
+        "-p:FileVersion=$NumericVersion.0" `
         -p:PublishSingleFile=true `
         -p:IncludeNativeLibrariesForSelfExtract=true `
         -p:EnableCompressionInSingleFile=true `
@@ -149,6 +152,7 @@ try {
 
     & $IsccExe `
         "/DMyAppVersion=$Version" `
+        "/DMyAppNumericVersion=$NumericVersion" `
         "/DSourceDir=$StagingDir" `
         "/DOutputDir=$ReleasesDir" `
         $IssPath

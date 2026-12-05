@@ -10,7 +10,7 @@ namespace ORBAIM.UI.Views;
 public sealed class TrainingView
 {
     private int _categoryIdx;
-    private static readonly string[] Categories = ["All", "Flicking", "Tracking", "Switching", "Speed", "Custom"];
+    private static readonly string[] Categories = ["All", "Flicking", "Tracking", "Switching", "Speed", "Combat", "Custom"];
     private static readonly string[] Difficulties = ["Beginner", "Standard", "Hard", "Master", "Custom"];
 
     public void Render(
@@ -34,18 +34,19 @@ public sealed class TrainingView
             $"Select from {ScenarioPresets.All.Count} calibrated scenarios across {ArenaMapCatalog.All.Count} 3D arena maps, or customize parameters live.");
         ImGui.Dummy(new Vector2(0, ThemePalette.SpaceSm));
 
+        float catBtnW = MathF.Min(96f, MathF.Max(72f, MathF.Floor((availW - 8f * (Categories.Length - 1)) / Categories.Length)));
         for (int i = 0; i < Categories.Length; i++)
         {
             if (i > 0) ImGui.SameLine(0f, 8f);
             bool active = _categoryIdx == i;
             if (active)
             {
-                if (ThemePalette.PrimaryButton($"{Categories[i]}##cat_{i}", accentPreset, new Vector2(96f, 30f)))
+                if (ThemePalette.PrimaryButton($"{Categories[i]}##cat_{i}", accentPreset, new Vector2(catBtnW, 30f)))
                     _categoryIdx = i;
             }
             else
             {
-                if (ThemePalette.SecondaryButton($"{Categories[i]}##cat_{i}", new Vector2(96f, 30f)))
+                if (ThemePalette.SecondaryButton($"{Categories[i]}##cat_{i}", new Vector2(catBtnW, 30f)))
                     _categoryIdx = i;
             }
         }
@@ -276,7 +277,7 @@ public sealed class TrainingView
                 onMapChanged?.Invoke(nextMapId);
             }
             ImGui.SetCursorPosX(ctrlStartX);
-            ThemePalette.TextColored(ThemePalette.TextMuted, ThemePalette.TrimToWidth($"Active Environment: {resolvedMap.Name}", ctrlW));
+            ThemePalette.TextColored(ThemePalette.TextMuted, ThemePalette.TrimToWidth($"Env: {resolvedMap.Name} · Auto Wpn: {WeaponCatalog.GetDisplayName(selectedScenario.PreferredWeapon)}", ctrlW));
             ImGui.Dummy(new Vector2(0, 2f));
 
             int dur = selectedScenario.DurationSeconds;

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace ORBAIM.Platform;
@@ -17,6 +18,22 @@ public enum AutoUpdaterState
     ReadyToInstall,
     Error
 }
+
+public sealed record ReleaseEntryInfo(
+    string TagName,
+    string VersionLabel,
+    string Title,
+    string PublishedAtIso,
+    bool IsPrerelease,
+    string InstallerFileName,
+    string InstallerDownloadUrl,
+    string ShaSumsUrl,
+    long InstallerSizeBytes);
+
+public sealed record ReleaseCatalogSnapshot(
+    bool IsLoading,
+    string ErrorMessage,
+    IReadOnlyList<ReleaseEntryInfo> Releases);
 
 public sealed record UpdaterStatusSnapshot(
     AutoUpdaterState State,
@@ -41,7 +58,7 @@ public static partial class UpdateManifestLogic
     public const string DefaultOwner = "fanswarecommunity-jpg";
     public const string DefaultRepo = "ORBAIM";
 
-    [GeneratedRegex(@"^v?(\d+)\.(\d+)\.(\d+)(?:\.\d+)?(?:[-+].*)?$", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"^v?(\d+)\.(\d+)\.(\d+)(?:\.\d+)?(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex SemverRegex();
 
     [GeneratedRegex(@"^\s*([a-fA-F0-9]{64})\s+\*?([^\r\n]+?)\s*$", RegexOptions.Compiled)]
@@ -51,19 +68,27 @@ public static partial class UpdateManifestLogic
     {
         var infoAttr = typeof(UpdateManifestLogic).Assembly
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-        if (TryParseSemver(infoAttr, out var infoVer))
-            return $"{infoVer.Major}.{infoVer.Minor}.{Math.Max(0, infoVer.Build)}";
+        if (TryParseSemver(infoAttr, out var infoVer, out var prerelease))
+        {
+            return string.IsNullOrWhiteSpace(prerelease)
+                ? $"{infoVer.Major}.{infoVer.Minor}.{Math.Max(0, infoVer.Build)}"
+                : $"{infoVer.Major}.{infoVer.Minor}.{Math.Max(0, infoVer.Build)}-{prerelease}";
+        }
 
         var asmVer = typeof(UpdateManifestLogic).Assembly.GetName().Version;
         if (asmVer is not null)
             return $"{asmVer.Major}.{asmVer.Minor}.{Math.Max(0, asmVer.Build)}";
 
-        return "1.0.4";
+        return "1.0.4-beta";
     }
 
     public static bool TryParseSemver(string? raw, out Version parsed)
+        => TryParseSemver(raw, out parsed, out _);
+
+    public static bool TryParseSemver(string? raw, out Version parsed, out string prerelease)
     {
         parsed = new Version(0, 0, 0);
+        prerelease = string.Empty;
         if (string.IsNullOrWhiteSpace(raw))
             return false;
 
@@ -76,17 +101,64 @@ public static partial class UpdateManifestLogic
             int.TryParse(m.Groups[3].Value, out int patch))
         {
             parsed = new Version(major, minor, patch);
+            prerelease = m.Groups[4].Success ? m.Groups[4].Value.Trim() : string.Empty;
             return true;
         }
         return false;
     }
 
+    public static int CompareVersions(string? left, string? right)
+    {
+        bool leftOk = TryParseSemver(left, out var leftCore, out var leftPre);
+        bool rightOk = TryParseSemver(right, out var rightCore, out var rightPre);
+        if (!leftOk && !rightOk) return 0;
+        if (!leftOk) return -1;
+        if (!rightOk) return 1;
+
+        int coreCmp = leftCore.CompareTo(rightCore);
+        if (coreCmp != 0)
+            return coreCmp;
+
+        bool leftIsStable = string.IsNullOrEmpty(leftPre);
+        bool rightIsStable = string.IsNullOrEmpty(rightPre);
+        if (leftIsStable && rightIsStable) return 0;
+        if (leftIsStable) return 1;
+        if (rightIsStable) return -1;
+
+        string[] leftParts = leftPre.Split('.', StringSplitOptions.RemoveEmptyEntries);
+        string[] rightParts = rightPre.Split('.', StringSplitOptions.RemoveEmptyEntries);
+        int maxLen = Math.Max(leftParts.Length, rightParts.Length);
+        for (int i = 0; i < maxLen; i++)
+        {
+            if (i >= leftParts.Length) return -1;
+            if (i >= rightParts.Length) return 1;
+
+            bool lNumOk = int.TryParse(leftParts[i], out int lNum);
+            bool rNumOk = int.TryParse(rightParts[i], out int rNum);
+            if (lNumOk && rNumOk)
+            {
+                int cmp = lNum.CompareTo(rNum);
+                if (cmp != 0) return cmp;
+            }
+            else if (lNumOk != rNumOk)
+            {
+                return lNumOk ? -1 : 1;
+            }
+            else
+            {
+                int cmp = string.CompareOrdinal(leftParts[i], rightParts[i]);
+                if (cmp != 0) return cmp;
+            }
+        }
+        return 0;
+    }
+
     public static bool IsNewerVersion(string currentVersion, string latestTag)
     {
-        if (!TryParseSemver(currentVersion, out var cur) || !TryParseSemver(latestTag, out var lat))
+        if (!TryParseSemver(currentVersion, out _, out _) || !TryParseSemver(latestTag, out _, out _))
             return false;
 
-        return lat > cur;
+        return CompareVersions(latestTag, currentVersion) > 0;
     }
 
     public static string ExtractTagFromLocation(string? locationOrUrl)
@@ -175,7 +247,9 @@ public sealed class AutoUpdaterService : IDisposable
     private readonly HttpClient _noRedirectHttp;
 
     private CancellationTokenSource? _cts;
+    private CancellationTokenSource? _catalogCts;
     private UpdaterStatusSnapshot _snapshot;
+    private ReleaseCatalogSnapshot _releaseCatalog = new(false, string.Empty, []);
 
     public AutoUpdaterService(
         string? currentVersion = null,
@@ -225,11 +299,27 @@ public sealed class AutoUpdaterService : IDisposable
         }
     }
 
+    public ReleaseCatalogSnapshot GetReleaseCatalogSnapshot()
+    {
+        lock (_sync)
+        {
+            return _releaseCatalog;
+        }
+    }
+
     private void SetSnapshot(Func<UpdaterStatusSnapshot, UpdaterStatusSnapshot> update)
     {
         lock (_sync)
         {
             _snapshot = update(_snapshot);
+        }
+    }
+
+    private void SetCatalogSnapshot(ReleaseCatalogSnapshot next)
+    {
+        lock (_sync)
+        {
+            _releaseCatalog = next;
         }
     }
 
@@ -247,6 +337,23 @@ public sealed class AutoUpdaterService : IDisposable
         }
 
         Task.Run(() => CheckCoreAsync(token), token);
+    }
+
+    public void FetchAvailableReleasesAsync()
+    {
+        CancellationToken token;
+        lock (_sync)
+        {
+            if (_releaseCatalog.IsLoading)
+                return;
+            _catalogCts?.Cancel();
+            _catalogCts?.Dispose();
+            _catalogCts = new CancellationTokenSource();
+            token = _catalogCts.Token;
+            _releaseCatalog = _releaseCatalog with { IsLoading = true, ErrorMessage = string.Empty };
+        }
+
+        Task.Run(() => FetchReleasesCoreAsync(token), token);
     }
 
     public void DownloadAndLaunchAsync(Action onExitForInstall)
@@ -271,6 +378,114 @@ public sealed class AutoUpdaterService : IDisposable
         }
 
         Task.Run(() => DownloadAndVerifyCoreAsync(onExitForInstall, token), token);
+    }
+
+    public void DownloadAndLaunchSpecificReleaseAsync(ReleaseEntryInfo release, Action onExitForInstall)
+    {
+        if (string.IsNullOrWhiteSpace(release.InstallerDownloadUrl))
+            return;
+
+        UpdaterStatusSnapshot snap = GetSnapshot();
+        if (snap.State is AutoUpdaterState.Checking or AutoUpdaterState.Downloading or AutoUpdaterState.Verifying)
+            return;
+
+        CancellationToken token;
+        lock (_sync)
+        {
+            _cts?.Cancel();
+            _cts?.Dispose();
+            _cts = new CancellationTokenSource();
+            token = _cts.Token;
+        }
+
+        Task.Run(() => DownloadSpecificReleaseCoreAsync(release, onExitForInstall, token), token);
+    }
+
+    private async Task FetchReleasesCoreAsync(CancellationToken ct)
+    {
+        try
+        {
+            string url = $"https://api.github.com/repos/{_owner}/{_repo}/releases?per_page=25";
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.Accept.ParseAdd("application/vnd.github+json");
+            using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+            resp.EnsureSuccessStatusCode();
+
+            string json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(json);
+
+            var list = new List<ReleaseEntryInfo>();
+            if (doc.RootElement.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in doc.RootElement.EnumerateArray())
+                {
+                    if (item.TryGetProperty("draft", out var draftProp) && draftProp.GetBoolean())
+                        continue;
+
+                    string tag = item.TryGetProperty("tag_name", out var tagProp) ? tagProp.GetString() ?? string.Empty : string.Empty;
+                    if (!UpdateManifestLogic.TryParseSemver(tag, out _, out _))
+                        continue;
+
+                    string title = item.TryGetProperty("name", out var nameProp) ? nameProp.GetString() ?? tag : tag;
+                    string published = item.TryGetProperty("published_at", out var pubProp) ? pubProp.GetString() ?? string.Empty : string.Empty;
+                    bool isPre = item.TryGetProperty("prerelease", out var preProp) && preProp.GetBoolean();
+
+                    string installerName = string.Empty;
+                    string installerUrl = string.Empty;
+                    string shaSumsUrl = string.Empty;
+                    long installerSize = 0;
+
+                    if (item.TryGetProperty("assets", out var assetsProp) && assetsProp.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var asset in assetsProp.EnumerateArray())
+                        {
+                            string aName = asset.TryGetProperty("name", out var an) ? an.GetString() ?? string.Empty : string.Empty;
+                            string aUrl = asset.TryGetProperty("browser_download_url", out var au) ? au.GetString() ?? string.Empty : string.Empty;
+                            long aSize = asset.TryGetProperty("size", out var asz) && asz.TryGetInt64(out long parsedSize) ? parsedSize : 0;
+
+                            if (aName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+                                aName.StartsWith("ORBAIM-Setup-", StringComparison.OrdinalIgnoreCase) &&
+                                string.IsNullOrEmpty(installerUrl))
+                            {
+                                installerName = aName;
+                                installerUrl = aUrl;
+                                installerSize = aSize;
+                            }
+                            else if (string.Equals(aName, "SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase))
+                            {
+                                shaSumsUrl = aUrl;
+                            }
+                        }
+                    }
+
+                    if (string.IsNullOrWhiteSpace(installerUrl))
+                        continue;
+
+                    string verLabel = tag.Trim().TrimStart('v', 'V');
+                    list.Add(new ReleaseEntryInfo(
+                        TagName: tag,
+                        VersionLabel: verLabel,
+                        Title: string.IsNullOrWhiteSpace(title) ? tag : title,
+                        PublishedAtIso: published,
+                        IsPrerelease: isPre || verLabel.Contains('-', StringComparison.Ordinal),
+                        InstallerFileName: installerName,
+                        InstallerDownloadUrl: installerUrl,
+                        ShaSumsUrl: shaSumsUrl,
+                        InstallerSizeBytes: installerSize));
+                }
+            }
+
+            list.Sort((a, b) => UpdateManifestLogic.CompareVersions(b.VersionLabel, a.VersionLabel));
+            SetCatalogSnapshot(new ReleaseCatalogSnapshot(false, list.Count == 0 ? "No installer releases found on GitHub." : string.Empty, list));
+        }
+        catch (OperationCanceledException)
+        {
+            // Ignore explicit cancellation
+        }
+        catch (Exception ex)
+        {
+            SetCatalogSnapshot(new ReleaseCatalogSnapshot(false, $"Could not load release list: {ex.Message}", []));
+        }
     }
 
     private async Task CheckCoreAsync(CancellationToken ct)
@@ -340,6 +555,62 @@ public sealed class AutoUpdaterService : IDisposable
         }
     }
 
+    private async Task DownloadSpecificReleaseCoreAsync(ReleaseEntryInfo release, Action onExitForInstall, CancellationToken ct)
+    {
+        try
+        {
+            string expectedSha = string.Empty;
+            string resolvedName = release.InstallerFileName;
+
+            if (!string.IsNullOrWhiteSpace(release.ShaSumsUrl))
+            {
+                try
+                {
+                    string sumsText = await _http.GetStringAsync(release.ShaSumsUrl, ct).ConfigureAwait(false);
+                    if (UpdateManifestLogic.TryExtractInstallerEntry(sumsText, release.TagName, out string parsedName, out string parsedSha))
+                    {
+                        if (string.IsNullOrWhiteSpace(resolvedName))
+                            resolvedName = parsedName;
+                        expectedSha = parsedSha;
+                    }
+                }
+                catch
+                {
+                    // Proceed cleanly if historical release omitted SHA256SUMS.txt
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(resolvedName))
+                resolvedName = $"ORBAIM-Setup-{release.TagName}.exe";
+
+            SetSnapshot(s => s with
+            {
+                State = AutoUpdaterState.Downloading,
+                LatestTag = release.TagName,
+                InstallerFileName = resolvedName,
+                ExpectedSha256 = expectedSha,
+                DownloadProgress = 0f,
+                DownloadedBytes = 0,
+                TotalBytes = release.InstallerSizeBytes,
+                StatusMessage = $"Downloading {resolvedName} ({release.TagName})..."
+            });
+
+            await ExecuteDownloadVerifyAndInstallAsync(release.TagName, resolvedName, release.InstallerDownloadUrl, expectedSha, onExitForInstall, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Ignore
+        }
+        catch (Exception ex)
+        {
+            SetSnapshot(s => s with
+            {
+                State = AutoUpdaterState.Error,
+                StatusMessage = $"Version switch failed: {ex.Message}"
+            });
+        }
+    }
+
     private async Task DownloadAndVerifyCoreAsync(Action onExitForInstall, CancellationToken ct)
     {
         try
@@ -353,80 +624,8 @@ public sealed class AutoUpdaterService : IDisposable
                     return;
             }
 
-            string workDir = Path.Combine(Path.GetTempPath(), $"ORBAIM-Update-{Guid.NewGuid():N}");
-            Directory.CreateDirectory(workDir);
-            string destPath = Path.Combine(workDir, snap.InstallerFileName);
             string downloadUrl = UpdateManifestLogic.BuildDownloadUrl(snap.LatestTag, snap.InstallerFileName, _owner, _repo);
-
-            SetSnapshot(s => s with
-            {
-                State = AutoUpdaterState.Downloading,
-                DownloadProgress = 0f,
-                DownloadedBytes = 0,
-                TotalBytes = 0,
-                StatusMessage = $"Downloading {snap.InstallerFileName}..."
-            });
-
-            using (var resp = await _http.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
-            {
-                resp.EnsureSuccessStatusCode();
-                long total = resp.Content.Headers.ContentLength ?? 0;
-
-                await using var netStream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-                await using var fileStream = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
-
-                byte[] buffer = new byte[81920];
-                long downloaded = 0;
-                int read;
-                while ((read = await netStream.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false)) > 0)
-                {
-                    await fileStream.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
-                    downloaded += read;
-                    float prog = total > 0 ? Math.Clamp((float)downloaded / total, 0f, 1f) : 0.25f;
-                    SetSnapshot(s => s with
-                    {
-                        DownloadProgress = prog,
-                        DownloadedBytes = downloaded,
-                        TotalBytes = total,
-                        StatusMessage = total > 0
-                            ? $"Downloading {snap.InstallerFileName}... {prog * 100f:F0}%"
-                            : $"Downloading {snap.InstallerFileName}... {downloaded / (1024.0 * 1024.0):F1} MB"
-                    });
-                }
-            }
-
-            SetSnapshot(s => s with
-            {
-                State = AutoUpdaterState.Verifying,
-                DownloadProgress = 1f,
-                StatusMessage = "Verifying SHA-256 checksum..."
-            });
-
-            if (!string.IsNullOrWhiteSpace(snap.ExpectedSha256))
-            {
-                await using var verifyStream = File.OpenRead(destPath);
-                byte[] hashBytes = await SHA256.HashDataAsync(verifyStream, ct).ConfigureAwait(false);
-                string actualSha = Convert.ToHexStringLower(hashBytes);
-                if (!string.Equals(actualSha, snap.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
-                {
-                    try { File.Delete(destPath); } catch { }
-                    SetSnapshot(s => s with
-                    {
-                        State = AutoUpdaterState.Error,
-                        StatusMessage = "SHA-256 verification failed. Update aborted for safety."
-                    });
-                    return;
-                }
-            }
-
-            SetSnapshot(s => s with
-            {
-                State = AutoUpdaterState.ReadyToInstall,
-                ReadyInstallerPath = destPath,
-                StatusMessage = $"Verified {snap.LatestTag}. Launching installer..."
-            });
-
-            LaunchInstallerAndExit(destPath, onExitForInstall);
+            await ExecuteDownloadVerifyAndInstallAsync(snap.LatestTag, snap.InstallerFileName, downloadUrl, snap.ExpectedSha256, onExitForInstall, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -440,6 +639,92 @@ public sealed class AutoUpdaterService : IDisposable
                 StatusMessage = $"Download failed: {ex.Message}"
             });
         }
+    }
+
+    private async Task ExecuteDownloadVerifyAndInstallAsync(
+        string tag,
+        string installerFileName,
+        string downloadUrl,
+        string expectedSha256,
+        Action onExitForInstall,
+        CancellationToken ct)
+    {
+        string workDir = Path.Combine(Path.GetTempPath(), $"ORBAIM-Update-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(workDir);
+        string destPath = Path.Combine(workDir, installerFileName);
+
+        SetSnapshot(s => s with
+        {
+            State = AutoUpdaterState.Downloading,
+            LatestTag = tag,
+            InstallerFileName = installerFileName,
+            ExpectedSha256 = expectedSha256,
+            DownloadProgress = 0f,
+            DownloadedBytes = 0,
+            TotalBytes = 0,
+            StatusMessage = $"Downloading {installerFileName}..."
+        });
+
+        using (var resp = await _http.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+        {
+            resp.EnsureSuccessStatusCode();
+            long total = resp.Content.Headers.ContentLength ?? 0;
+
+            await using var netStream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            await using var fileStream = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
+
+            byte[] buffer = new byte[81920];
+            long downloaded = 0;
+            int read;
+            while ((read = await netStream.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false)) > 0)
+            {
+                await fileStream.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                downloaded += read;
+                float prog = total > 0 ? Math.Clamp((float)downloaded / total, 0f, 1f) : 0.25f;
+                SetSnapshot(s => s with
+                {
+                    DownloadProgress = prog,
+                    DownloadedBytes = downloaded,
+                    TotalBytes = total,
+                    StatusMessage = total > 0
+                        ? $"Downloading {installerFileName}... {prog * 100f:F0}%"
+                        : $"Downloading {installerFileName}... {downloaded / (1024.0 * 1024.0):F1} MB"
+                });
+            }
+        }
+
+        SetSnapshot(s => s with
+        {
+            State = AutoUpdaterState.Verifying,
+            DownloadProgress = 1f,
+            StatusMessage = "Verifying SHA-256 checksum..."
+        });
+
+        if (!string.IsNullOrWhiteSpace(expectedSha256))
+        {
+            await using var verifyStream = File.OpenRead(destPath);
+            byte[] hashBytes = await SHA256.HashDataAsync(verifyStream, ct).ConfigureAwait(false);
+            string actualSha = Convert.ToHexStringLower(hashBytes);
+            if (!string.Equals(actualSha, expectedSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                try { File.Delete(destPath); } catch { }
+                SetSnapshot(s => s with
+                {
+                    State = AutoUpdaterState.Error,
+                    StatusMessage = "SHA-256 verification failed. Update aborted for safety."
+                });
+                return;
+            }
+        }
+
+        SetSnapshot(s => s with
+        {
+            State = AutoUpdaterState.ReadyToInstall,
+            ReadyInstallerPath = destPath,
+            StatusMessage = $"Verified {tag}. Launching installer..."
+        });
+
+        LaunchInstallerAndExit(destPath, onExitForInstall);
     }
 
     private async Task<string> ResolveLatestTagAsync(CancellationToken ct)
@@ -478,6 +763,8 @@ public sealed class AutoUpdaterService : IDisposable
     {
         _cts?.Cancel();
         _cts?.Dispose();
+        _catalogCts?.Cancel();
+        _catalogCts?.Dispose();
         _http.Dispose();
         _noRedirectHttp.Dispose();
     }

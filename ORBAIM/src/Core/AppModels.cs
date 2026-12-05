@@ -69,14 +69,30 @@ public enum TrainingWeaponKind
 {
     None = 0,
     AssaultRifle = 1,
-    Sniper = 2
+    Sniper = 2,
+    Pistol = 3,
+    Smg = 4,
+    Shotgun = 5
 }
 
 public sealed record WeaponViewmodelSettings
 {
     public bool ShowWeapon { get; init; } = true;
     public TrainingWeaponKind WeaponKind { get; init; } = TrainingWeaponKind.AssaultRifle;
+    public bool AutoMatchScenario { get; init; } = true;
     public bool LeftHanded { get; init; } = false;
+}
+
+public sealed record MovementSettings
+{
+    public string MoveForwardKey { get; init; } = "W";
+    public string MoveBackwardKey { get; init; } = "S";
+    public string MoveLeftKey { get; init; } = "A";
+    public string MoveRightKey { get; init; } = "D";
+    public string SlideKey { get; init; } = "LeftControl";
+    public string JumpKey { get; init; } = "Space";
+    public float MoveSpeed { get; init; } = 7.4f;
+    public float SlideBoostSpeed { get; init; } = 14.2f;
 }
 
 public sealed record OnlineRankSettings
@@ -120,6 +136,7 @@ public sealed record UserSettings
     public CrosshairSettings Crosshair { get; init; } = new();
     public AdsSettings Ads { get; init; } = new();
     public WeaponViewmodelSettings Weapon { get; init; } = new();
+    public MovementSettings Movement { get; init; } = new();
     public SystemTraySettings SystemTray { get; init; } = new();
     public OnlineRankSettings OnlineRank { get; init; } = new();
 }

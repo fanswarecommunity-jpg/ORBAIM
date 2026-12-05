@@ -174,7 +174,19 @@ public sealed class AntiCheatAndOnlineRankTests : IDisposable
             {
                 ShowWeapon = true,
                 WeaponKind = TrainingWeaponKind.Sniper,
+                AutoMatchScenario = false,
                 LeftHanded = true
+            },
+            Movement = new MovementSettings
+            {
+                MoveForwardKey = "Up",
+                MoveBackwardKey = "Down",
+                MoveLeftKey = "Left",
+                MoveRightKey = "Right",
+                SlideKey = "C",
+                JumpKey = "Space",
+                MoveSpeed = 8.8f,
+                SlideBoostSpeed = 16.5f
             },
             OnlineRank = new OnlineRankSettings
             {
@@ -188,7 +200,12 @@ public sealed class AntiCheatAndOnlineRankTests : IDisposable
         Assert.Equal("CyberRange", loaded.SelectedMapId);
         Assert.True(loaded.Weapon.ShowWeapon);
         Assert.Equal(TrainingWeaponKind.Sniper, loaded.Weapon.WeaponKind);
+        Assert.False(loaded.Weapon.AutoMatchScenario);
         Assert.True(loaded.Weapon.LeftHanded);
+        Assert.Equal("Up", loaded.Movement.MoveForwardKey);
+        Assert.Equal("C", loaded.Movement.SlideKey);
+        Assert.Equal(8.8f, loaded.Movement.MoveSpeed);
+        Assert.Equal(16.5f, loaded.Movement.SlideBoostSpeed);
         Assert.Equal("ValkyrieAim", loaded.OnlineRank.PlayerHandle);
         Assert.False(loaded.OnlineRank.AutoSyncArchnemesis);
 
@@ -267,14 +284,45 @@ public sealed class AntiCheatAndOnlineRankTests : IDisposable
     [Fact]
     public void ArenaMapCatalog_ResolvesExplicitAndAutoMaps()
     {
-        Assert.Equal(5, ArenaMapCatalog.All.Count);
+        Assert.Equal(9, ArenaMapCatalog.All.Count);
         var gridshot = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.Gridshot);
         var flicking = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.Flicking);
         var sniper = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.SniperPractice);
+        var combat = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.TacticalSlideCombat);
+        var dummy = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.DummyPractice);
+        var tracking = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.Tracking);
+        var micro = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.Microshot);
 
         Assert.Equal(ArenaMapId.ObsidianGrid, ArenaMapCatalog.ResolveForScenario(gridshot, "Auto").Id);
         Assert.Equal(ArenaMapId.HeliosOverpass, ArenaMapCatalog.ResolveForScenario(flicking, "Auto").Id);
         Assert.Equal(ArenaMapId.CobaltBunker, ArenaMapCatalog.ResolveForScenario(sniper, "Auto").Id);
+        Assert.Equal(ArenaMapId.NocturneTokyo, ArenaMapCatalog.ResolveForScenario(combat, "Auto").Id);
+        Assert.Equal(ArenaMapId.CrimsonFoundry, ArenaMapCatalog.ResolveForScenario(dummy, "Auto").Id);
+        Assert.Equal(ArenaMapId.VerdantAtrium, ArenaMapCatalog.ResolveForScenario(tracking, "Auto").Id);
+        Assert.Equal(ArenaMapId.ArcticObservatory, ArenaMapCatalog.ResolveForScenario(micro, "Auto").Id);
         Assert.Equal(ArenaMapId.MonolithCourtyard, ArenaMapCatalog.ResolveForScenario(gridshot, "MonolithCourtyard").Id);
+    }
+
+    [Fact]
+    public void WeaponCatalog_ResolvesAutoMatchAndManualWeapons()
+    {
+        var autoSettings = new WeaponViewmodelSettings { ShowWeapon = true, AutoMatchScenario = true, WeaponKind = TrainingWeaponKind.AssaultRifle };
+        var manualSettings = new WeaponViewmodelSettings { ShowWeapon = true, AutoMatchScenario = false, WeaponKind = TrainingWeaponKind.Sniper };
+        var hiddenSettings = new WeaponViewmodelSettings { ShowWeapon = false, AutoMatchScenario = true, WeaponKind = TrainingWeaponKind.Pistol };
+
+        var gridshot = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.Gridshot);
+        var sniper = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.SniperPractice);
+        var speed = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.SpeedTraining);
+        var reactive = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.ReactiveTracking);
+        var combat = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.TacticalSlideCombat);
+
+        Assert.Equal(TrainingWeaponKind.Pistol, WeaponCatalog.ResolveForScenario(gridshot, autoSettings));
+        Assert.Equal(TrainingWeaponKind.Sniper, WeaponCatalog.ResolveForScenario(sniper, autoSettings));
+        Assert.Equal(TrainingWeaponKind.Shotgun, WeaponCatalog.ResolveForScenario(speed, autoSettings));
+        Assert.Equal(TrainingWeaponKind.Smg, WeaponCatalog.ResolveForScenario(reactive, autoSettings));
+        Assert.Equal(TrainingWeaponKind.AssaultRifle, WeaponCatalog.ResolveForScenario(combat, autoSettings));
+
+        Assert.Equal(TrainingWeaponKind.Sniper, WeaponCatalog.ResolveForScenario(gridshot, manualSettings));
+        Assert.Equal(TrainingWeaponKind.None, WeaponCatalog.ResolveForScenario(combat, hiddenSettings));
     }
 }

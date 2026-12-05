@@ -1,10 +1,12 @@
 using System.Globalization;
 using System.Numerics;
 using ImGuiNET;
+using OpenTK.Windowing.GraphicsLibraryFramework;
 using ORBAIM.Core;
 using ORBAIM.Graphics;
 using ORBAIM.Input;
 using ORBAIM.Platform;
+using ORBAIM.Scenarios;
 using ORBAIM.Security;
 
 namespace ORBAIM.UI.Views;
@@ -28,15 +30,15 @@ public sealed class SettingsView
     private static readonly (SettingsCategory Category, string Title, string Subtitle)[] Categories =
     [
         (SettingsCategory.Appearance, "Appearance", "Theme accent colors, display mode, and target resolution"),
-        (SettingsCategory.Weapons, "Training Weapons", "First-person Assault Rifle or Sniper Rifle shown during arena drills"),
+        (SettingsCategory.Weapons, "Training Weapons", "Auto-match weapons per scenario or pick Rifle, Sniper, Pistol, SMG, or Shotgun"),
         (SettingsCategory.AimingAds, "Aiming / ADS", "Right-click aiming down sights, zoom FOV, and transition speed"),
         (SettingsCategory.OnlineAntiCheat, "Online & Anti-Cheat", "Anti-Cheat fair-play shield and Archnemesis Top 100 (#100-#1) identity"),
         (SettingsCategory.SystemTray, "System Tray", "Background tray icon, minimize behavior, and close action"),
         (SettingsCategory.Crosshair, "Crosshair", "Reticle geometry, colors, outlines, dynamic spread, and presets"),
         (SettingsCategory.Performance, "Performance", "Frame rate cap, VSync, and OpenGL arena rendering quality"),
-        (SettingsCategory.Input, "Input", "Base sensitivity, mouse DPI, cm/360° math, and Windows Raw Input"),
-        (SettingsCategory.Audio, "Audio", "Master volume and procedural hit / miss audio feedback"),
-        (SettingsCategory.Updates, "Updates", "Built-in GitHub Releases AutoUpdater with SHA-256 checksum verification")
+        (SettingsCategory.Input, "Input & Movement", "Sensitivity, DPI, cm/360°, Raw Input, and Move/Slide/Jump keybinds"),
+        (SettingsCategory.Audio, "Audio", "Master volume and procedural hit, slide, damage, and completion feedback"),
+        (SettingsCategory.Updates, "Updates", "GitHub Releases AutoUpdater with SHA-256 verification and opt-in downgrade")
     ];
 
     private static readonly string[] DisplayModes = ["Fullscreen", "Borderless Windowed", "Windowed"];
@@ -53,6 +55,11 @@ public sealed class SettingsView
     private UserSettings _draft;
     private float _savedBannerTimer;
     private readonly CrosshairStudioPanel _studioPanel = new();
+    private string? _capturingBindSlot;
+    private string _selectedReleaseTag = string.Empty;
+    private bool _confirmDowngradeOptIn;
+
+    public bool IsCapturingKeybind => _capturingBindSlot is not null;
 
     private readonly struct FormGrid
     {
@@ -123,6 +130,39 @@ public sealed class SettingsView
         _activeCategory = category;
     }
 
+    public bool TryHandleKeybindCapture(Keys key)
+    {
+        if (_capturingBindSlot is null)
+            return false;
+
+        if (key == Keys.Escape)
+        {
+            _capturingBindSlot = null;
+            return true;
+        }
+
+        if (key == Keys.Unknown)
+            return true;
+
+        string keyName = key.ToString();
+        var m = _draft.Movement;
+        _draft = _draft with
+        {
+            Movement = _capturingBindSlot switch
+            {
+                "Forward" => m with { MoveForwardKey = keyName },
+                "Backward" => m with { MoveBackwardKey = keyName },
+                "Left" => m with { MoveLeftKey = keyName },
+                "Right" => m with { MoveRightKey = keyName },
+                "Slide" => m with { SlideKey = keyName },
+                "Jump" => m with { JumpKey = keyName },
+                _ => m
+            }
+        };
+        _capturingBindSlot = null;
+        return true;
+    }
+
     public void Render(
         ImGuiController imgui,
         float deltaSeconds,
@@ -136,7 +176,10 @@ public sealed class SettingsView
         Action? onDownloadInstallUpdate = null,
         AntiCheatReport? antiCheatReport = null,
         RankedProfile? rankedProfile = null,
-        Action? onRefreshOnlineBoard = null)
+        Action? onRefreshOnlineBoard = null,
+        ReleaseCatalogSnapshot? releaseCatalog = null,
+        Action? onFetchReleases = null,
+        Action<ReleaseEntryInfo>? onInstallSpecificRelease = null)
     {
         if (_savedBannerTimer > 0f)
             _savedBannerTimer = MathF.Max(0f, _savedBannerTimer - deltaSeconds);
@@ -167,6 +210,7 @@ public sealed class SettingsView
         if (ThemePalette.SecondaryButton("Reset All Defaults", new Vector2(resetW, 36f)))
         {
             _draft = new UserSettings();
+            _capturingBindSlot = null;
             onLiveCrosshairChanged?.Invoke(_draft.Crosshair);
             onSaveSettings(_draft);
             _savedBannerTimer = 2.5f;
@@ -204,7 +248,10 @@ public sealed class SettingsView
                 var rowMax = new Vector2(rowStart.X + rowW, rowStart.Y + rowH);
 
                 if (ImGui.InvisibleButton($"##set_cat_{cat.Category}", new Vector2(rowW, rowH)))
+                {
                     _activeCategory = cat.Category;
+                    _capturingBindSlot = null;
+                }
 
                 bool hovered = ImGui.IsItemHovered();
                 float weight = ThemePalette.SmoothWeight($"set_cat_{cat.Category}", active || hovered, deltaSeconds, 16f);
@@ -297,7 +344,7 @@ public sealed class SettingsView
                     RenderAudioSection(imgui, form);
                     break;
                 case SettingsCategory.Updates:
-                    RenderUpdatesSection(imgui, panelInnerW, softAccent, updaterSnap, onCheckUpdates, onDownloadInstallUpdate);
+                    RenderUpdatesSection(imgui, panelInnerW, softAccent, updaterSnap, onCheckUpdates, onDownloadInstallUpdate, releaseCatalog, onFetchReleases, onInstallSpecificRelease);
                     break;
             }
         }
@@ -346,61 +393,86 @@ public sealed class SettingsView
             wpn = _draft.Weapon;
         }
 
-        ImGui.Dummy(new Vector2(0, 4f));
-        ThemePalette.TextColored(ThemePalette.TextSecondary, "Select Active Training Weapon:");
-        ImGui.Dummy(new Vector2(0, 4f));
-
-        bool isRifle = wpn.ShowWeapon && wpn.WeaponKind == TrainingWeaponKind.AssaultRifle;
-        bool isSniper = wpn.ShowWeapon && wpn.WeaponKind == TrainingWeaponKind.Sniper;
-        bool isHidden = !wpn.ShowWeapon || wpn.WeaponKind == TrainingWeaponKind.None;
-
-        float boxW = MathF.Min(680f, panelInnerW);
-        const float btnGap = 10f;
-        float wpnBtnW = MathF.Min(210f, MathF.Floor((boxW - btnGap * 2f) * 0.38f));
-        float hideBtnW = MathF.Max(104f, MathF.Min(136f, boxW - wpnBtnW * 2f - btnGap * 2f));
-
-        if (isRifle
-                ? ThemePalette.PrimaryButton("Assault Rifle (Selected)", _draft.AccentPreset, new Vector2(wpnBtnW, 36f))
-                : ThemePalette.SecondaryButton("Assault Rifle", new Vector2(wpnBtnW, 36f)))
+        if (showWeapon)
         {
-            _draft = _draft with { Weapon = wpn with { ShowWeapon = true, WeaponKind = TrainingWeaponKind.AssaultRifle } };
-        }
-        ImGui.SameLine(0f, btnGap);
-        if (isSniper
-                ? ThemePalette.PrimaryButton("Sniper Rifle (Selected)", _draft.AccentPreset, new Vector2(wpnBtnW, 36f))
-                : ThemePalette.SecondaryButton("Sniper Rifle", new Vector2(wpnBtnW, 36f)))
-        {
-            _draft = _draft with { Weapon = wpn with { ShowWeapon = true, WeaponKind = TrainingWeaponKind.Sniper } };
-        }
-        ImGui.SameLine(0f, btnGap);
-        if (isHidden
-                ? ThemePalette.PrimaryButton("Hide Weapon", "Violet", new Vector2(hideBtnW, 36f))
-                : ThemePalette.SecondaryButton("Hide Weapon", new Vector2(hideBtnW, 36f)))
-        {
-            _draft = _draft with { Weapon = wpn with { ShowWeapon = false, WeaponKind = TrainingWeaponKind.None } };
+            bool autoMatch = wpn.AutoMatchScenario;
+            if (ImGui.Checkbox("Auto-match appropriate weapon to each scenario", ref autoMatch))
+            {
+                _draft = _draft with { Weapon = wpn with { AutoMatchScenario = autoMatch } };
+                wpn = _draft.Weapon;
+            }
         }
 
         ImGui.Dummy(new Vector2(0, 4f));
+        ThemePalette.TextColored(ThemePalette.TextSecondary, "Select Loadout Mode / Manual Weapon:");
+        ImGui.Dummy(new Vector2(0, 4f));
+
+        float boxW = MathF.Min(700f, panelInnerW);
+        const float btnGap = 8f;
+        int cols = boxW >= 540f ? 3 : 2;
+        float btnW = MathF.Floor((boxW - btnGap * (cols - 1)) / cols);
+
+        bool isAuto = showWeapon && wpn.AutoMatchScenario;
+        var choices = new (string Label, bool Selected, WeaponViewmodelSettings NextState)[]
+        {
+            ("Auto (Scenario Match)", isAuto, wpn with { ShowWeapon = true, AutoMatchScenario = true, WeaponKind = wpn.WeaponKind == TrainingWeaponKind.None ? TrainingWeaponKind.AssaultRifle : wpn.WeaponKind }),
+            ("Assault Rifle", showWeapon && !wpn.AutoMatchScenario && wpn.WeaponKind == TrainingWeaponKind.AssaultRifle, wpn with { ShowWeapon = true, AutoMatchScenario = false, WeaponKind = TrainingWeaponKind.AssaultRifle }),
+            ("Sniper Rifle", showWeapon && !wpn.AutoMatchScenario && wpn.WeaponKind == TrainingWeaponKind.Sniper, wpn with { ShowWeapon = true, AutoMatchScenario = false, WeaponKind = TrainingWeaponKind.Sniper }),
+            ("Tactical Pistol", showWeapon && !wpn.AutoMatchScenario && wpn.WeaponKind == TrainingWeaponKind.Pistol, wpn with { ShowWeapon = true, AutoMatchScenario = false, WeaponKind = TrainingWeaponKind.Pistol }),
+            ("Tactical SMG", showWeapon && !wpn.AutoMatchScenario && wpn.WeaponKind == TrainingWeaponKind.Smg, wpn with { ShowWeapon = true, AutoMatchScenario = false, WeaponKind = TrainingWeaponKind.Smg }),
+            ("Combat Shotgun", showWeapon && !wpn.AutoMatchScenario && wpn.WeaponKind == TrainingWeaponKind.Shotgun, wpn with { ShowWeapon = true, AutoMatchScenario = false, WeaponKind = TrainingWeaponKind.Shotgun }),
+            ("Hide Weapon", !showWeapon, wpn with { ShowWeapon = false, AutoMatchScenario = false, WeaponKind = TrainingWeaponKind.None }),
+        };
+
+        for (int i = 0; i < choices.Length; i++)
+        {
+            if (i % cols != 0)
+                ImGui.SameLine(0f, btnGap);
+
+            var choice = choices[i];
+            string presetOverride = !showWeapon && choice.NextState.WeaponKind == TrainingWeaponKind.None
+                ? "Violet"
+                : _draft.AccentPreset;
+            bool clicked = choice.Selected
+                ? ThemePalette.PrimaryButton($"{choice.Label}##wpn_{i}", presetOverride, new Vector2(btnW, 34f))
+                : ThemePalette.SecondaryButton($"{choice.Label}##wpn_{i}", new Vector2(btnW, 34f));
+
+            if (clicked)
+                _draft = _draft with { Weapon = choice.NextState };
+        }
+
+        ImGui.Dummy(new Vector2(0, 6f));
         bool leftHanded = _draft.Weapon.LeftHanded;
         if (ImGui.Checkbox("Left-Handed Weapon Viewmodel", ref leftHanded))
             _draft = _draft with { Weapon = _draft.Weapon with { LeftHanded = leftHanded } };
 
         ImGui.Dummy(new Vector2(0, 6f));
-        float infoBoxH = boxW < 540f ? 210f : 180f;
+        float infoBoxH = boxW < 540f ? 268f : 230f;
         ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgNested);
         if (ImGui.BeginChild("weapon_info_box", new Vector2(boxW, infoBoxH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
         {
             float wrapRight = ImGui.GetCursorPosX() + boxW - 32f;
-            ThemePalette.TextColored(softAccent, "3D Viewmodel & ADS Integration");
+            ThemePalette.TextColored(softAccent, "5-Weapon Arsenal & Scenario Auto-Match");
             ImGui.Dummy(new Vector2(0, 4f));
             ThemePalette.TextWrappedColored(
                 ThemePalette.TextSecondary,
-                "• Assault Rifle: Compact carbine chassis with holographic reflex sight, reactive kickback, and muzzle flash tuned for Gridshot, Tracking, and Target Switching.",
+                "• Tactical Pistol: Lightweight high-clarity sidearm auto-selected for Gridshot, Microshot, Sixshot, Flicking, and Precision.",
                 wrapRight);
-            ImGui.Dummy(new Vector2(0, 4f));
             ThemePalette.TextWrappedColored(
                 ThemePalette.TextSecondary,
-                "• Sniper Rifle: Long-barrel bolt-action chassis with elevated optical scope. Right-click ADS engages tactical scope stadia framing while preserving raw crosshair precision.",
+                "• Tactical SMG: Fast-cycling PDW with extended foregrip & laser module for Reactive Tracking and Target Switching.",
+                wrapRight);
+            ThemePalette.TextWrappedColored(
+                ThemePalette.TextSecondary,
+                "• Assault Rifle: Balanced carbine with reflex optic tuned for Tracking, Dummy Practice, and Tactical Slide & Combat.",
+                wrapRight);
+            ThemePalette.TextWrappedColored(
+                ThemePalette.TextSecondary,
+                "• Combat Shotgun: Heavy multi-pellet pump shotgun firing a 5-pellet spread cone, auto-matched for Speed Training.",
+                wrapRight);
+            ThemePalette.TextWrappedColored(
+                ThemePalette.TextSecondary,
+                "• Sniper Rifle: Long-barrel bolt-action with elevated optical scope stadia on Right-Click ADS for Sniper Practice.",
                 wrapRight);
         }
         ImGui.EndChild();
@@ -704,6 +776,59 @@ public sealed class SettingsView
             ThemePalette.Emerald,
             "Windows Raw Input (WM_INPUT) is active during drills, bypassing OS pointer acceleration.",
             form.StartX + form.PanelInnerW);
+
+        ImGui.Dummy(new Vector2(0, 10f));
+        ImGui.Separator();
+        ImGui.Dummy(new Vector2(0, 8f));
+
+        ImGui.SetCursorPosX(form.StartX);
+        ThemePalette.TextColored(softAccent, "Movement & Slide Keybinds (Combat Scenarios)");
+        ImGui.Dummy(new Vector2(0, 4f));
+
+        var mv = _draft.Movement;
+        DrawKeybindRow(form, "Move Forward", "Forward", mv.MoveForwardKey);
+        DrawKeybindRow(form, "Move Backward", "Backward", mv.MoveBackwardKey);
+        DrawKeybindRow(form, "Move Left", "Left", mv.MoveLeftKey);
+        DrawKeybindRow(form, "Move Right", "Right", mv.MoveRightKey);
+        DrawKeybindRow(form, "Slide", "Slide", mv.SlideKey);
+        DrawKeybindRow(form, "Jump", "Jump", mv.JumpKey);
+
+        float moveSpd = mv.MoveSpeed;
+        form.DrawRowLabel("Walk Speed (m/s)");
+        ImGui.SetNextItemWidth(form.SliderW);
+        if (ImGui.SliderFloat("##Walk Speed (m/s)", ref moveSpd, 4.5f, 12.0f, " "))
+            _draft = _draft with { Movement = mv with { MoveSpeed = MathF.Round(moveSpd, 1) } };
+        form.DrawValuePill(imgui, string.Format(CultureInfo.InvariantCulture, "{0:F1}", mv.MoveSpeed));
+
+        float slideSpd = mv.SlideBoostSpeed;
+        form.DrawRowLabel("Slide Boost Speed (m/s)");
+        ImGui.SetNextItemWidth(form.SliderW);
+        if (ImGui.SliderFloat("##Slide Boost Speed (m/s)", ref slideSpd, 9.0f, 20.0f, " "))
+            _draft = _draft with { Movement = _draft.Movement with { SlideBoostSpeed = MathF.Round(slideSpd, 1) } };
+        form.DrawValuePill(imgui, string.Format(CultureInfo.InvariantCulture, "{0:F1}", _draft.Movement.SlideBoostSpeed));
+
+        ImGui.Dummy(new Vector2(0, 6f));
+        ImGui.SetCursorPosX(form.StartX);
+        if (ThemePalette.SecondaryButton("Reset Movement & Slide Defaults", new Vector2(246f, 34f)))
+        {
+            _capturingBindSlot = null;
+            _draft = _draft with { Movement = new MovementSettings() };
+        }
+    }
+
+    private void DrawKeybindRow(FormGrid form, string label, string slotId, string currentKey)
+    {
+        bool capturing = string.Equals(_capturingBindSlot, slotId, StringComparison.Ordinal);
+        form.DrawRowLabel(label);
+        string btnText = capturing
+            ? $"Press any key (Esc to cancel)##bind_{slotId}"
+            : $"{currentKey}  (Click to Rebind)##bind_{slotId}";
+        bool clicked = capturing
+            ? ThemePalette.PrimaryButton(btnText, _draft.AccentPreset, new Vector2(form.CtrlW, 30f))
+            : ThemePalette.SecondaryButton(btnText, new Vector2(form.CtrlW, 30f));
+
+        if (clicked)
+            _capturingBindSlot = capturing ? null : slotId;
     }
 
     private void RenderAudioSection(ImGuiController imgui, FormGrid form)
@@ -719,7 +844,7 @@ public sealed class SettingsView
         ImGui.SetCursorPosX(form.StartX);
         ThemePalette.TextWrappedColored(
             ThemePalette.TextSecondary,
-            "Synthesizes low-latency hit confirmation, target destruction chime, miss tick, and session completion cues via native Windows Audio.",
+            "Synthesizes low-latency hit confirmation, target destruction chime, tactical slide whoosh, incoming hit thud, miss tick, and session completion cues via native Windows Audio.",
             form.StartX + form.PanelInnerW);
     }
 
@@ -729,7 +854,10 @@ public sealed class SettingsView
         Vector4 softAccent,
         UpdaterStatusSnapshot? snap,
         Action? onCheckUpdates,
-        Action? onDownloadInstallUpdate)
+        Action? onDownloadInstallUpdate,
+        ReleaseCatalogSnapshot? releaseCatalog,
+        Action? onFetchReleases,
+        Action<ReleaseEntryInfo>? onInstallSpecificRelease)
     {
         bool autoCheck = _draft.AutoCheckForUpdates;
         if (ImGui.Checkbox("Automatically check for updates on launch", ref autoCheck))
@@ -739,11 +867,13 @@ public sealed class SettingsView
 
         float boxW = MathF.Min(680f, panelInnerW);
         float cardH = boxW < 520f ? 228f : 208f;
+        string curVer = snap?.CurrentVersion ?? UpdateManifestLogic.GetAssemblySemver();
+        bool busy = snap is not null && snap.State is AutoUpdaterState.Checking or AutoUpdaterState.Downloading or AutoUpdaterState.Verifying;
+
         ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgNested);
         if (ImGui.BeginChild("upd_status_card", new Vector2(boxW, cardH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
         {
             float wrapRight = ImGui.GetCursorPosX() + boxW - 32f;
-            string curVer = snap?.CurrentVersion ?? UpdateManifestLogic.GetAssemblySemver();
             ThemePalette.TextColored(ThemePalette.TextMuted, "INSTALLED VERSION");
             ImGui.PushFont(imgui.DisplayFont);
             ThemePalette.TextColored(softAccent, $"ORBAIM v{curVer}");
@@ -773,8 +903,7 @@ public sealed class SettingsView
                 }
 
                 ImGui.Dummy(new Vector2(0, 8f));
-                bool busy = snap.State is AutoUpdaterState.Checking or AutoUpdaterState.Downloading or AutoUpdaterState.Verifying;
-                if (ThemePalette.SecondaryButton(busy ? "Checking..." : "Check for Updates", new Vector2(180f, 34f)) && !busy)
+                if (ThemePalette.SecondaryButton(busy ? "Working..." : "Check for Updates", new Vector2(180f, 34f)) && !busy)
                     onCheckUpdates?.Invoke();
 
                 if (snap.UpdateAvailable)
@@ -783,6 +912,111 @@ public sealed class SettingsView
                     if (ThemePalette.PrimaryButton($"Download & Install {snap.LatestTag}", _draft.AccentPreset, new Vector2(246f, 34f)) && !busy)
                         onDownloadInstallUpdate?.Invoke();
                 }
+            }
+        }
+        ImGui.EndChild();
+        ImGui.PopStyleColor();
+
+        ImGui.Dummy(new Vector2(0, 10f));
+
+        // Opt-In Version History & Manual Downgrade Card
+        float downgradeCardH = 312f;
+        ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgNested);
+        if (ImGui.BeginChild("upd_downgrade_card", new Vector2(boxW, downgradeCardH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+        {
+            float wrapRight = ImGui.GetCursorPosX() + boxW - 32f;
+            ThemePalette.TextColored(ThemePalette.Amber, "OPT-IN VERSION SWITCHER & DOWNGRADE");
+            ThemePalette.TextWrappedColored(
+                ThemePalette.TextSecondary,
+                "ORBAIM never downgrades automatically. Only load and install an older version below if you explicitly want to roll back; your SQLite orbaim.db database is preserved.",
+                wrapRight);
+            ImGui.Dummy(new Vector2(0, 4f));
+
+            bool loadingCatalog = releaseCatalog?.IsLoading ?? false;
+            if (ThemePalette.SecondaryButton(loadingCatalog ? "Loading Releases..." : "Load Published Releases", new Vector2(210f, 30f)) && !loadingCatalog)
+            {
+                _confirmDowngradeOptIn = false;
+                onFetchReleases?.Invoke();
+            }
+
+            if (releaseCatalog is not null && !string.IsNullOrWhiteSpace(releaseCatalog.ErrorMessage))
+            {
+                ImGui.SameLine(0f, 10f);
+                ThemePalette.TextColored(ThemePalette.Amber, releaseCatalog.ErrorMessage);
+            }
+
+            ImGui.Dummy(new Vector2(0, 4f));
+            var releases = releaseCatalog?.Releases ?? [];
+            ReleaseEntryInfo? selectedRel = null;
+
+            ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
+            if (ImGui.BeginChild("upd_release_list", new Vector2(boxW - 32f, 128f), ImGuiChildFlags.Border))
+            {
+                if (releases.Count == 0)
+                {
+                    ThemePalette.TextColored(ThemePalette.TextMuted, loadingCatalog
+                        ? "Fetching GitHub release history..."
+                        : "Click 'Load Published Releases' to view downloadable versions for opt-in downgrade.");
+                }
+                else
+                {
+                    foreach (var rel in releases)
+                    {
+                        int cmp = UpdateManifestLogic.CompareVersions(rel.VersionLabel, curVer);
+                        string badge = cmp == 0
+                            ? "Installed"
+                            : cmp < 0
+                                ? "Downgrade (Older)"
+                                : "Upgrade (Newer)";
+                        string sizeStr = rel.InstallerSizeBytes > 0
+                            ? $"{rel.InstallerSizeBytes / (1024.0 * 1024.0):F1} MB"
+                            : "Installer";
+                        string datePart = rel.PublishedAtIso.Length >= 10 ? rel.PublishedAtIso[..10] : "";
+                        string rowText = $"{rel.TagName,-14} · {badge,-18} · {sizeStr,-8} · {datePart}";
+
+                        bool isSel = string.Equals(_selectedReleaseTag, rel.TagName, StringComparison.OrdinalIgnoreCase);
+                        if (isSel)
+                            selectedRel = rel;
+
+                        if (ImGui.Selectable($"{rowText}##rel_{rel.TagName}", isSel))
+                        {
+                            _selectedReleaseTag = rel.TagName;
+                            _confirmDowngradeOptIn = false;
+                            selectedRel = rel;
+                        }
+                    }
+                }
+            }
+            ImGui.EndChild();
+            ImGui.PopStyleColor();
+
+            ImGui.Dummy(new Vector2(0, 4f));
+            bool canSelectTarget = selectedRel is not null &&
+                                   UpdateManifestLogic.CompareVersions(selectedRel.VersionLabel, curVer) != 0;
+
+            if (canSelectTarget)
+            {
+                bool isDowngrade = UpdateManifestLogic.CompareVersions(selectedRel!.VersionLabel, curVer) < 0;
+                string optLabel = isDowngrade
+                    ? $"I want to manually downgrade ORBAIM from v{curVer} to {selectedRel.TagName}"
+                    : $"I want to manually install {selectedRel.TagName}";
+                ImGui.Checkbox(optLabel, ref _confirmDowngradeOptIn);
+
+                if (_confirmDowngradeOptIn && !busy)
+                {
+                    string cta = isDowngrade
+                        ? $"Install Downgrade ({selectedRel.TagName})"
+                        : $"Install {selectedRel.TagName}";
+                    if (ThemePalette.PrimaryButton(cta, "Violet", new Vector2(260f, 32f)))
+                    {
+                        _confirmDowngradeOptIn = false;
+                        onInstallSpecificRelease?.Invoke(selectedRel);
+                    }
+                }
+            }
+            else if (selectedRel is not null)
+            {
+                ThemePalette.TextColored(ThemePalette.Emerald, $"{selectedRel.TagName} is already installed.");
             }
         }
         ImGui.EndChild();
