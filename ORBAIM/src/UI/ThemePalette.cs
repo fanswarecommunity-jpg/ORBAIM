@@ -12,7 +12,13 @@ public static class ThemePalette
     private static IntPtr _rankBadgeAtlasTex;
     private static RankBadgeAtlasHeader _rankBadgeAtlasHeader;
 
-    public static readonly Vector2 DefaultWindowPadding = new(16f, 14f);
+    public const float SpaceXs = 8f;
+    public const float SpaceSm = 12f;
+    public const float SpaceMd = 16f;
+    public const float SpaceLg = 24f;
+
+    public static readonly Vector2 PagePadding = new(SpaceLg, SpaceLg);
+    public static readonly Vector2 DefaultWindowPadding = new(SpaceMd, SpaceMd);
 
     public static readonly Vector4 BgApp = new(0.027f, 0.035f, 0.055f, 1f);        // #07090E
     public static readonly Vector4 BgSidebar = new(0.039f, 0.051f, 0.078f, 1f);    // #0A0D14
@@ -78,22 +84,23 @@ public static class ThemePalette
         var style = ImGui.GetStyle();
         style.WindowPadding = DefaultWindowPadding;
         style.FramePadding = new Vector2(12f, 7f);
-        style.CellPadding = new Vector2(10f, 7f);
-        style.ItemSpacing = new Vector2(10f, 9f);
+        style.CellPadding = new Vector2(10f, 8f);
+        style.ItemSpacing = new Vector2(10f, 8f);
         style.ItemInnerSpacing = new Vector2(8f, 6f);
         style.WindowRounding = 8f;
         style.ChildRounding = 8f;
         style.FrameRounding = 6f;
         style.PopupRounding = 7f;
-        style.ScrollbarRounding = 5f;
+        style.ScrollbarRounding = 4f;
         style.GrabRounding = 4f;
         style.TabRounding = 6f;
         style.WindowBorderSize = 1f;
         style.ChildBorderSize = 1f;
         style.FrameBorderSize = 1f;
-        style.ScrollbarSize = 9f;
+        style.ScrollbarSize = 8f;
 
         var accent = AccentPrimary(accentPreset);
+        var accentSoft = AccentSoft(accentPreset);
         var accentHover = new Vector4(MathF.Min(1f, accent.X + 0.09f), MathF.Min(1f, accent.Y + 0.09f), MathF.Min(1f, accent.Z + 0.09f), 1f);
 
         var c = style.Colors;
@@ -109,11 +116,11 @@ public static class ThemePalette
         c[(int)ImGuiCol.FrameBgActive] = new Vector4(0.145f, 0.192f, 0.294f, 1f);
         c[(int)ImGuiCol.TitleBg] = BgSidebar;
         c[(int)ImGuiCol.TitleBgActive] = BgSidebar;
-        c[(int)ImGuiCol.ScrollbarBg] = BgApp;
-        c[(int)ImGuiCol.ScrollbarGrab] = new Vector4(0.18f, 0.23f, 0.33f, 1f);
-        c[(int)ImGuiCol.ScrollbarGrabHovered] = new Vector4(0.26f, 0.33f, 0.46f, 1f);
+        c[(int)ImGuiCol.ScrollbarBg] = new Vector4(BgApp.X, BgApp.Y, BgApp.Z, 0.55f);
+        c[(int)ImGuiCol.ScrollbarGrab] = new Vector4(0.20f, 0.26f, 0.37f, 0.90f);
+        c[(int)ImGuiCol.ScrollbarGrabHovered] = new Vector4(0.28f, 0.36f, 0.50f, 1f);
         c[(int)ImGuiCol.ScrollbarGrabActive] = accent;
-        c[(int)ImGuiCol.CheckMark] = AccentSoft(accentPreset);
+        c[(int)ImGuiCol.CheckMark] = accentSoft;
         c[(int)ImGuiCol.SliderGrab] = accent;
         c[(int)ImGuiCol.SliderGrabActive] = accentHover;
         c[(int)ImGuiCol.Button] = BgElevated;
@@ -123,6 +130,8 @@ public static class ThemePalette
         c[(int)ImGuiCol.HeaderHovered] = new Vector4(accent.X, accent.Y, accent.Z, 0.35f);
         c[(int)ImGuiCol.HeaderActive] = new Vector4(accent.X, accent.Y, accent.Z, 0.48f);
         c[(int)ImGuiCol.Separator] = Border;
+        c[(int)ImGuiCol.SeparatorHovered] = accent;
+        c[(int)ImGuiCol.SeparatorActive] = accent;
         c[(int)ImGuiCol.TableHeaderBg] = BgNested;
         c[(int)ImGuiCol.TableBorderStrong] = Border;
         c[(int)ImGuiCol.TableBorderLight] = new Vector4(Border.X, Border.Y, Border.Z, 0.65f);
@@ -131,6 +140,76 @@ public static class ThemePalette
         c[(int)ImGuiCol.Tab] = BgNested;
         c[(int)ImGuiCol.TabHovered] = accentHover;
         c[(int)ImGuiCol.TabSelected] = accent;
+        c[(int)ImGuiCol.NavHighlight] = new Vector4(accent.X, accent.Y, accent.Z, 0.40f);
+        c[(int)ImGuiCol.NavWindowingHighlight] = new Vector4(accentSoft.X, accentSoft.Y, accentSoft.Z, 0.35f);
+    }
+
+    public static void TextColored(Vector4 color, string text)
+    {
+        ImGui.PushStyleColor(ImGuiCol.Text, color);
+        ImGui.TextUnformatted(text);
+        ImGui.PopStyleColor();
+    }
+
+    public static void TextWrappedColored(Vector4 color, string text, float wrapWidth = 0f)
+    {
+        ImGui.PushStyleColor(ImGuiCol.Text, color);
+        ImGui.PushTextWrapPos(wrapWidth);
+        ImGui.TextUnformatted(text);
+        ImGui.PopTextWrapPos();
+        ImGui.PopStyleColor();
+    }
+
+    public static string TrimToWidth(string text, float maxWidth)
+    {
+        if (string.IsNullOrEmpty(text) || maxWidth <= 12f)
+            return string.Empty;
+
+        if (ImGui.CalcTextSize(text).X <= maxWidth)
+            return text;
+
+        const string ellipsis = "…";
+        float ellW = ImGui.CalcTextSize(ellipsis).X;
+        int lo = 0;
+        int hi = text.Length;
+        while (lo < hi)
+        {
+            int mid = (lo + hi + 1) / 2;
+            string slice = text[..mid];
+            if (ImGui.CalcTextSize(slice).X + ellW <= maxWidth)
+                lo = mid;
+            else
+                hi = mid - 1;
+        }
+        return lo > 0 ? string.Concat(text.AsSpan(0, lo).TrimEnd(), ellipsis) : ellipsis;
+    }
+
+    public static void DrawPageHeader(ImGuiController imgui, string title, string subtitle, float rightReservedWidth = 0f)
+    {
+        float availW = ImGui.GetContentRegionAvail().X;
+        float wrapW = rightReservedWidth > 0f
+            ? MathF.Max(240f, availW - rightReservedWidth - SpaceMd)
+            : 0f;
+
+        ImGui.BeginGroup();
+        ImGui.PushFont(imgui.HeadingFont);
+        ImGui.TextUnformatted(title);
+        ImGui.PopFont();
+        if (!string.IsNullOrEmpty(subtitle))
+        {
+            TextWrappedColored(TextSecondary, subtitle, wrapW > 0f ? ImGui.GetCursorPosX() + wrapW : 0f);
+        }
+        ImGui.EndGroup();
+    }
+
+    public static void DrawSectionHeading(ImGuiController imgui, string title, Vector4? color = null)
+    {
+        ImGui.PushFont(imgui.HeadingFont);
+        if (color.HasValue)
+            TextColored(color.Value, title);
+        else
+            ImGui.TextUnformatted(title);
+        ImGui.PopFont();
     }
 
     public static bool PrimaryButton(string label, string accentPreset, Vector2 size = default)
@@ -161,10 +240,12 @@ public static class ThemePalette
 
     public static void DrawTopAccentStripe(ImDrawListPtr dl, Vector2 cardMin, float cardWidth, Vector4 color, float thickness = 2f)
     {
+        float inset = cardWidth > 28f ? 6f : 1f;
         dl.AddRectFilled(
-            new Vector2(cardMin.X + 1f, cardMin.Y + 1f),
-            new Vector2(cardMin.X + cardWidth - 1f, cardMin.Y + 1f + thickness),
-            ImGui.GetColorU32(color));
+            new Vector2(cardMin.X + inset, cardMin.Y + 1f),
+            new Vector2(cardMin.X + cardWidth - inset, cardMin.Y + 1f + thickness),
+            ImGui.GetColorU32(color),
+            thickness * 0.5f);
     }
 
     public static void DrawBrandEmblem(ImDrawListPtr dl, Vector2 center, float radius, string accentPreset)
@@ -669,20 +750,22 @@ public static class ThemePalette
         float height = 108f,
         Vector4? topAccent = null)
     {
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(14f, 10f));
-        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(8f, 3f));
+        float safeHeight = MathF.Max(height, 108f);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(14f, 11f));
+        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(8f, 4f));
         ImGui.PushStyleColor(ImGuiCol.ChildBg, BgNested);
-        if (ImGui.BeginChild(id, new Vector2(width, height), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+        if (ImGui.BeginChild(id, new Vector2(width, safeHeight), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
         {
             if (topAccent.HasValue)
                 DrawTopAccentStripe(ImGui.GetWindowDrawList(), ImGui.GetWindowPos(), width, topAccent.Value, 2f);
 
-            ImGui.TextColored(TextSecondary, label);
+            float innerW = MathF.Max(40f, width - 28f);
+            TextColored(TextSecondary, TrimToWidth(label, innerW));
             ImGui.PushFont(imgui.DisplayFont);
-            ImGui.TextColored(valueColor, value);
+            TextColored(valueColor, TrimToWidth(value, innerW));
             ImGui.PopFont();
             if (!string.IsNullOrEmpty(sublabel))
-                ImGui.TextColored(TextMuted, sublabel);
+                TextWrappedColored(TextMuted, sublabel);
         }
         ImGui.EndChild();
         ImGui.PopStyleColor();

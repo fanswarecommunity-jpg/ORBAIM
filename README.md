@@ -37,7 +37,7 @@ ORBAIM is a native Windows desktop aim training and crosshair overlay applicatio
 1. Download the latest `ORBAIM-Setup-vX.Y.Z.exe` from the [ORBAIM Download Page](https://fanswarecommunity-jpg.github.io/ORBAIM/) or [GitHub Releases](https://github.com/fanswarecommunity-jpg/ORBAIM/releases).
 2. *(Optional)* Verify the SHA-256 digest against the attached `SHA256SUMS.txt`:
    ```powershell
-   Get-FileHash .\ORBAIM-Setup-v1.0.3.exe -Algorithm SHA256
+   Get-FileHash .\ORBAIM-Setup-v1.0.4.exe -Algorithm SHA256
    ```
 3. Run `ORBAIM-Setup-vX.Y.Z.exe`, choose your install folder (defaults to `%LOCALAPPDATA%\Programs\ORBAIM` or Program Files), and optionally enable the desktop shortcut.
 
@@ -55,7 +55,7 @@ irm https://raw.githubusercontent.com/fanswarecommunity-jpg/ORBAIM/main/install.
 
 ## Upgrading & Uninstalling (Data Preservation)
 
-- **Upgrades**: The Inno Setup installer uses a consistent `AppId` (`{8F4B9A2C-3E14-4C91-9A72-6D4E5F8A1201}`) to detect prior versions and upgrade cleanly in place without creating duplicate entries.
+- **Upgrades**: The Inno Setup installer uses a consistent `AppId` (`{8F4B9A2C-3E14-4C91-9A72-6D4E5F8A1201}`) and automatically runs the previous version's silent uninstaller before installing the new release, removing stale binaries without duplicate entries.
 - **Uninstalling**: Standard uninstall via Windows **Apps & Features** or the Start Menu removes the installed program binaries and shortcuts.
 - **User Data Safety**: `%LOCALAPPDATA%\ORBAIM\orbaim.db` (training scores, accuracy history, leaderboards, crosshair designs, game overlay profiles, and settings) is **always preserved** across upgrades and uninstallation.
 
@@ -94,10 +94,10 @@ Or push a semantic version tag directly:
 
 ```powershell
 git add -A
-git commit -m "Publish ORBAIM v1.0.3"
+git commit -m "Publish ORBAIM v1.0.4"
 git push origin main
-git tag v1.0.3
-git push origin v1.0.3
+git tag v1.0.4
+git push origin v1.0.4
 ```
 
 The `.github/workflows/release.yml` workflow builds on `windows-latest`, runs the `ORBAIM.Tests` xUnit suite, compiles `Installer\ORBAIM.iss`, computes `SHA256SUMS.txt`, and publishes both assets to [GitHub Releases](https://github.com/fanswarecommunity-jpg/ORBAIM/releases). You can also trigger it manually via **Actions → Build & Publish ORBAIM Windows Release → Run workflow**.

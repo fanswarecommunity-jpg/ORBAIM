@@ -39,111 +39,134 @@ public static class HomeView
         {
             ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgNested);
             ImGui.PushStyleColor(ImGuiCol.Border, ThemePalette.Emerald);
-            if (ImGui.BeginChild("home_update_banner", new Vector2(availW, 44f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+            if (ImGui.BeginChild("home_update_banner", new Vector2(availW, 46f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
             {
-                float btnX = MathF.Max(320f, availW - 210f);
-                ImGui.SetCursorPosY(11f);
-                ImGui.PushTextWrapPos(btnX - 16f);
+                const float btnW = 186f;
+                float innerW = availW - 32f;
+                float btnX = 16f + MathF.Max(260f, innerW - btnW);
+                ImGui.SetCursorPosY(13f);
                 string summaryText = updaterSnap.State is AutoUpdaterState.Downloading or AutoUpdaterState.Verifying
                     ? updaterSnap.StatusMessage
                     : $"Update {updaterSnap.LatestTag} available  ·  {updaterSnap.InstallerFileName}";
-                ImGui.TextColored(ThemePalette.Emerald, summaryText);
-                ImGui.PopTextWrapPos();
+                ThemePalette.TextWrappedColored(ThemePalette.Emerald, summaryText, btnX - 16f);
                 ImGui.SameLine(btnX);
-                ImGui.SetCursorPosY(7f);
+                ImGui.SetCursorPosY(9f);
                 bool busy = updaterSnap.State is AutoUpdaterState.Downloading or AutoUpdaterState.Verifying;
                 string cta = busy ? $"{updaterSnap.DownloadProgress * 100f:F0}% Downloading..." : "Install Update";
-                if (ThemePalette.PrimaryButton(cta, accentPreset, new Vector2(186f, 28f)) && !busy)
+                if (ThemePalette.PrimaryButton(cta, accentPreset, new Vector2(btnW, 28f)) && !busy)
                     onTriggerUpdate();
             }
             ImGui.EndChild();
             ImGui.PopStyleColor(2);
-            ImGui.Spacing();
+            ImGui.Dummy(new Vector2(0, ThemePalette.SpaceSm));
         }
 
-        float heroLeftW = MathF.Max(430f, availW * 0.56f);
-        float heroRightW = MathF.Max(310f, availW - heroLeftW - 14f);
-
         // 1. Primary Esports Launcher Hero Split
+        const float heroH = 264f;
+        const float heroPad = 16f;
+        const float heroColsGap = 18f;
+        float heroInnerW = MathF.Max(480f, availW - heroPad * 2f);
+        float heroInnerH = heroH - heroPad * 2f;
+        float heroLeftW = MathF.Floor((heroInnerW - heroColsGap) * 0.56f);
+        float heroRightW = heroInnerW - heroColsGap - heroLeftW;
+
         ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
-        if (ImGui.BeginChild("home_hero", new Vector2(availW, 276f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+        if (ImGui.BeginChild("home_hero", new Vector2(availW, heroH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
         {
             var heroPos = ImGui.GetWindowPos();
             var dl = ImGui.GetWindowDrawList();
             ThemePalette.DrawTopAccentStripe(dl, heroPos, availW, accent, 2f);
 
-            var decorCenter = new Vector2(heroPos.X + heroLeftW - 58f, heroPos.Y + 54f);
-            dl.AddCircle(decorCenter, 34f, ImGui.GetColorU32(new Vector4(accent.X, accent.Y, accent.Z, 0.16f)), 32, 1.4f);
-            dl.AddCircle(decorCenter, 21f, ImGui.GetColorU32(new Vector4(secondary.X, secondary.Y, secondary.Z, 0.22f)), 24, 1.2f);
-            dl.AddLine(new Vector2(decorCenter.X - 44f, decorCenter.Y), new Vector2(decorCenter.X + 44f, decorCenter.Y), ImGui.GetColorU32(new Vector4(secondary.X, secondary.Y, secondary.Z, 0.12f)), 1f);
+            var decorCenter = new Vector2(heroPos.X + heroPad + heroLeftW - 44f, heroPos.Y + 48f);
+            dl.AddCircle(decorCenter, 32f, ImGui.GetColorU32(new Vector4(accent.X, accent.Y, accent.Z, 0.16f)), 32, 1.4f);
+            dl.AddCircle(decorCenter, 19f, ImGui.GetColorU32(new Vector4(secondary.X, secondary.Y, secondary.Z, 0.22f)), 24, 1.2f);
+            dl.AddLine(new Vector2(decorCenter.X - 40f, decorCenter.Y), new Vector2(decorCenter.X + 40f, decorCenter.Y), ImGui.GetColorU32(new Vector4(secondary.X, secondary.Y, secondary.Z, 0.12f)), 1f);
 
             ImGui.BeginGroup();
-            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(6f, 6f));
-            if (ImGui.BeginChild("hero_copy", new Vector2(heroLeftW - 26f, 244f), ImGuiChildFlags.None, ImGuiWindowFlags.NoScrollbar))
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
+            if (ImGui.BeginChild("hero_copy", new Vector2(heroLeftW, heroInnerH), ImGuiChildFlags.None, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoBackground))
             {
-                ImGui.TextColored(secondary, "PRECISION AIM ARENA  ·  RANKED ELO  ·  CROSSHAIR OVERLAY");
-                ImGui.Spacing();
+                ThemePalette.TextColored(secondary, "PRECISION AIM ARENA  ·  RANKED ELO  ·  CROSSHAIR OVERLAY");
+                ImGui.Dummy(new Vector2(0, 6f));
                 ImGui.PushFont(imgui.DisplayFont);
-                ImGui.PushTextWrapPos(heroLeftW - 44f);
+                ImGui.PushTextWrapPos(0f);
                 ImGui.TextUnformatted("Train raw mechanical aim and climb the Ranked ladder.");
                 ImGui.PopTextWrapPos();
                 ImGui.PopFont();
-                ImGui.Spacing();
-                ImGui.PushTextWrapPos(heroLeftW - 44f);
-                ImGui.TextColored(ThemePalette.TextSecondary,
+                ImGui.Dummy(new Vector2(0, 6f));
+                ThemePalette.TextWrappedColored(
+                    ThemePalette.TextSecondary,
                     "Native OpenGL 3D training across 5 Arena Maps with Assault Rifle / Sniper viewmodels, Dummy & Sniper Bots, Anti-Cheat verified Ranked ELO (No Rank to Online Archnemesis Top 100 - #1), ADS, Overlay, and Config Lab.");
-                ImGui.PopTextWrapPos();
 
-                ImGui.SetCursorPosY(194f);
-                if (ThemePalette.PrimaryButton("Launch Gridshot Arena", accentPreset, new Vector2(184f, 36f)))
+                const float ctaH = 36f;
+                const float ctaGap = 8f;
+                float cta1W = MathF.Min(190f, MathF.Floor((heroLeftW - ctaGap * 2f) * 0.40f));
+                float cta2W = MathF.Min(132f, MathF.Floor((heroLeftW - ctaGap * 2f) * 0.28f));
+                float cta3W = MathF.Min(152f, heroLeftW - cta1W - cta2W - ctaGap * 2f);
+
+                ImGui.SetCursorPos(new Vector2(0f, heroInnerH - ctaH));
+                if (ThemePalette.PrimaryButton("Launch Gridshot Arena", accentPreset, new Vector2(cta1W, ctaH)))
                     onLaunchScenario(ScenarioPresets.All[0]);
-                ImGui.SameLine();
-                if (ThemePalette.SecondaryButton("Open Ranked", new Vector2(132f, 36f)))
+                ImGui.SameLine(0f, ctaGap);
+                if (ThemePalette.SecondaryButton("Open Ranked", new Vector2(cta2W, ctaH)))
                     onNavigate(NavSection.Ranked);
-                ImGui.SameLine();
-                if (ThemePalette.SecondaryButton($"All {ScenarioPresets.All.Count} Scenarios", new Vector2(146f, 36f)))
+                ImGui.SameLine(0f, ctaGap);
+                if (ThemePalette.SecondaryButton($"All {ScenarioPresets.All.Count} Scenarios", new Vector2(cta3W, ctaH)))
                     onNavigate(NavSection.Training);
             }
             ImGui.EndChild();
             ImGui.PopStyleVar();
             ImGui.EndGroup();
 
-            ImGui.SameLine(heroLeftW);
+            ImGui.SameLine(heroPad + heroLeftW + heroColsGap);
 
-            // 2x2 KPI Cards
-            float cardW = (heroRightW - 22f) * 0.5f;
+            // 2x2 KPI Cards aligned to heroInnerH (112 + 8 + 112 = 232)
+            const float kpiGapX = 10f;
+            const float kpiGapY = 8f;
+            float cardW = MathF.Floor((heroRightW - kpiGapX) * 0.5f);
+            float cardRightW = heroRightW - cardW - kpiGapX;
+            const float cardH = 112f;
+
+            ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(kpiGapX, kpiGapY));
             ImGui.BeginGroup();
             ThemePalette.DrawStatCard("kpi_rank", "Ranked Standing",
                 rankInfo.DisplayName,
                 rankedProfile.MatchesPlayed > 0 ? $"{rankedProfile.Elo:N0} ELO · {rankedProfile.MatchesPlayed} drills" : "Play 1 drill to calibrate",
-                rankInfo.AccentColor, imgui, cardW, 114f, rankInfo.PrimaryColor);
-            ImGui.SameLine();
+                rankInfo.AccentColor, imgui, cardW, cardH, rankInfo.PrimaryColor);
+            ImGui.SameLine(0f, kpiGapX);
             ThemePalette.DrawStatCard("kpi_peak", "Peak Score",
                 bestScore.ToString("N0", CultureInfo.InvariantCulture),
-                $"{totalRuns} completed runs", softAccent, imgui, cardW, 114f, softAccent);
+                $"{totalRuns} completed runs", softAccent, imgui, cardRightW, cardH, softAccent);
             ThemePalette.DrawStatCard("kpi_acc", "Mean Accuracy",
                 totalRuns > 0 ? string.Format(CultureInfo.InvariantCulture, "{0:F1}%", meanAcc) : "—",
-                "Across logged sessions", ThemePalette.Emerald, imgui, cardW, 114f, ThemePalette.Emerald);
-            ImGui.SameLine();
+                "Across logged sessions", ThemePalette.Emerald, imgui, cardW, cardH, ThemePalette.Emerald);
+            ImGui.SameLine(0f, kpiGapX);
             ThemePalette.DrawStatCard("kpi_prof", "Saved Config Profiles",
                 profiles.Count.ToString(CultureInfo.InvariantCulture),
-                settings.Ads.Enabled ? "Right-Click ADS Ready" : "ADS Disabled", ThemePalette.Sky, imgui, cardW, 114f, ThemePalette.Sky);
+                settings.Ads.Enabled ? "Right-Click ADS Ready" : "ADS Disabled", ThemePalette.Sky, imgui, cardRightW, cardH, ThemePalette.Sky);
             ImGui.EndGroup();
+            ImGui.PopStyleVar();
         }
         ImGui.EndChild();
         ImGui.PopStyleColor();
 
-        ImGui.Spacing();
+        ImGui.Dummy(new Vector2(0, ThemePalette.SpaceMd));
 
         // 2. Spotlight Scenarios (Gridshot, Dummy Practice Bots, Sniper Practice Bots, Tracking)
+        float headerStartX = ImGui.GetCursorPosX();
+        const float browseBtnW = 156f;
+        ImGui.BeginGroup();
         ImGui.PushFont(imgui.HeadingFont);
         ImGui.TextUnformatted("Featured Training Scenarios");
         ImGui.PopFont();
-        ImGui.SameLine(MathF.Max(260f, availW - 154f));
-        if (ThemePalette.SecondaryButton($"Browse All {ScenarioPresets.All.Count} >", new Vector2(154f, 28f)))
+        ThemePalette.TextColored(ThemePalette.TextSecondary, "Includes Dummy Practice tracking bots with live HP bars and Sniper Practice headshot bots.");
+        ImGui.EndGroup();
+
+        ImGui.SameLine(headerStartX + MathF.Max(280f, availW - browseBtnW));
+        if (ThemePalette.SecondaryButton($"Browse All {ScenarioPresets.All.Count} >", new Vector2(browseBtnW, 30f)))
             onNavigate(NavSection.Training);
-        ImGui.TextColored(ThemePalette.TextSecondary, "Includes Dummy Practice tracking bots with live HP bars and Sniper Practice headshot bots.");
-        ImGui.Spacing();
+
+        ImGui.Dummy(new Vector2(0, ThemePalette.SpaceXs));
 
         ScenarioConfig[] spotlight =
         [
@@ -153,56 +176,66 @@ public static class HomeView
             ScenarioPresets.All.First(s => s.Kind == ScenarioKind.Tracking),
         ];
 
-        float scCardW = (availW - 36f) * 0.25f;
-        const float scCardH = 236f;
+        const float scGap = 12f;
+        float scCardW = MathF.Floor((availW - scGap * 3f) / 4f);
+        const float scCardH = 248f;
         for (int i = 0; i < spotlight.Length; i++)
         {
             var sc = spotlight[i];
-            if (i > 0) ImGui.SameLine();
-            bool cardHovered = ImGui.IsMouseHoveringRect(ImGui.GetCursorScreenPos(), ImGui.GetCursorScreenPos() + new Vector2(scCardW, scCardH));
+            float thisCardW = i == spotlight.Length - 1
+                ? availW - (scCardW + scGap) * 3f
+                : scCardW;
+            if (i > 0) ImGui.SameLine(0f, scGap);
+            bool cardHovered = ImGui.IsMouseHoveringRect(ImGui.GetCursorScreenPos(), ImGui.GetCursorScreenPos() + new Vector2(thisCardW, scCardH));
             float wHover = ThemePalette.SmoothWeight($"home_sc_{sc.Id}", cardHovered, deltaSeconds, 14f);
             var bgCol = ThemePalette.LerpColor(ThemePalette.BgCard, ThemePalette.BgElevated, wHover * 0.65f);
             var borderCol = ThemePalette.LerpColor(ThemePalette.Border, accent, wHover * 0.75f);
 
             ImGui.PushStyleColor(ImGuiCol.ChildBg, bgCol);
             ImGui.PushStyleColor(ImGuiCol.Border, borderCol);
-            if (ImGui.BeginChild($"home_sc_{sc.Id}", new Vector2(scCardW, scCardH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+            if (ImGui.BeginChild($"home_sc_{sc.Id}", new Vector2(thisCardW, scCardH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
             {
                 var p0 = ImGui.GetWindowPos();
                 var dl = ImGui.GetWindowDrawList();
                 var diffCol = ThemePalette.DifficultyColor(sc.Difficulty);
-                ThemePalette.DrawTopAccentStripe(dl, p0, scCardW, sc.VisualKind == TargetVisualKind.Bot ? ThemePalette.Sky : accent, 2f);
+                ThemePalette.DrawTopAccentStripe(dl, p0, thisCardW, sc.VisualKind == TargetVisualKind.Bot ? ThemePalette.Sky : accent, 2f);
 
                 var thumbMin = new Vector2(p0.X + 14f, p0.Y + 14f);
-                var thumbMax = new Vector2(p0.X + scCardW - 14f, p0.Y + 68f);
+                var thumbMax = new Vector2(p0.X + thisCardW - 14f, p0.Y + 68f);
                 ThemePalette.DrawScenarioThumbnail(dl, thumbMin, thumbMax, sc, accentPreset);
 
-                ImGui.SetCursorPosY(74f);
-                ImGui.TextColored(diffCol, sc.Difficulty.ToUpperInvariant());
-                ImGui.SameLine();
-                ImGui.TextColored(ThemePalette.TextMuted, $"· {sc.Category} · {sc.DurationSeconds}s");
+                float innerW = thisCardW - 28f;
+                ImGui.SetCursorPos(new Vector2(14f, 76f));
+                ThemePalette.TextColored(diffCol, sc.Difficulty.ToUpperInvariant());
+                ImGui.SameLine(0f, 6f);
+                ThemePalette.TextColored(
+                    ThemePalette.TextMuted,
+                    ThemePalette.TrimToWidth($"· {sc.Category} · {sc.DurationSeconds}s", MathF.Max(40f, innerW - ImGui.CalcTextSize(sc.Difficulty.ToUpperInvariant()).X - 6f)));
 
+                ImGui.SetCursorPosX(14f);
                 ImGui.PushFont(imgui.HeadingFont);
-                ImGui.TextUnformatted(sc.Name);
+                ImGui.TextUnformatted(ThemePalette.TrimToWidth(sc.Name, innerW));
                 ImGui.PopFont();
 
-                ImGui.PushTextWrapPos(scCardW - 22f);
-                ImGui.TextColored(ThemePalette.TextSecondary, sc.Description);
-                ImGui.PopTextWrapPos();
+                ImGui.SetCursorPosX(14f);
+                ThemePalette.TextWrappedColored(ThemePalette.TextSecondary, sc.Description);
 
-                ImGui.SetCursorPosY(scCardH - 44f);
-                if (ThemePalette.SecondaryButton($"Start {sc.Name}##home_{sc.Id}", new Vector2(scCardW - 28f, 30f)))
+                ImGui.SetCursorPos(new Vector2(14f, scCardH - 46f));
+                if (ThemePalette.SecondaryButton($"Start {sc.Name}##home_{sc.Id}", new Vector2(innerW, 32f)))
                     onLaunchScenario(sc);
             }
             ImGui.EndChild();
             ImGui.PopStyleColor(2);
         }
 
-        ImGui.Spacing();
+        ImGui.Dummy(new Vector2(0, ThemePalette.SpaceMd));
 
         // 3. System Modules & Recent Activity
-        float triW = (availW - 24f) / 3f;
-        const float modH = 174f;
+        const float triGap = 12f;
+        float triW = MathF.Floor((availW - triGap * 2f) / 3f);
+        float triLastW = availW - (triW + triGap) * 2f;
+        const float modH = 188f;
+
         DrawModuleCard(
             id: "home_feat_lab",
             width: triW,
@@ -214,7 +247,7 @@ public static class HomeView
             ctaLabel: "Inspect Configurations >",
             onClick: () => onNavigate(NavSection.ConfigLab));
 
-        ImGui.SameLine();
+        ImGui.SameLine(0f, triGap);
 
         DrawModuleCard(
             id: "home_feat_overlay",
@@ -227,22 +260,24 @@ public static class HomeView
             ctaLabel: "Configure Overlay & Games >",
             onClick: () => onNavigate(NavSection.CrosshairOverlay));
 
-        ImGui.SameLine();
+        ImGui.SameLine(0f, triGap);
 
         ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
-        if (ImGui.BeginChild("home_recent", new Vector2(triW, modH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+        if (ImGui.BeginChild("home_recent", new Vector2(triLastW, modH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
         {
             var p0 = ImGui.GetWindowPos();
             var dl = ImGui.GetWindowDrawList();
-            ThemePalette.DrawNavIcon(dl, new Vector2(p0.X + 24f, p0.Y + 23f), 7f, NavSection.Statistics, ImGui.GetColorU32(ThemePalette.Emerald));
-            ImGui.SetCursorPosX(38f);
-            ImGui.TextColored(ThemePalette.Emerald, "Recent Training Activity");
-            ImGui.Spacing();
+            ThemePalette.DrawNavIcon(dl, new Vector2(p0.X + 24f, p0.Y + 25f), 7f, NavSection.Statistics, ImGui.GetColorU32(ThemePalette.Emerald));
+            ImGui.SetCursorPos(new Vector2(40f, 16f));
+            ThemePalette.TextColored(ThemePalette.Emerald, "Recent Training Activity");
+            ImGui.SetCursorPos(new Vector2(16f, 44f));
+
+            float recentInnerW = triLastW - 32f;
             if (sessions.Count == 0)
             {
-                ImGui.PushTextWrapPos(triW - 24f);
-                ImGui.TextColored(ThemePalette.TextSecondary, "No runs recorded yet. Launch any scenario to record your baseline score, accuracy, and ELO.");
-                ImGui.PopTextWrapPos();
+                ThemePalette.TextWrappedColored(
+                    ThemePalette.TextSecondary,
+                    "No runs recorded yet. Launch any scenario to record your baseline score, accuracy, and ELO.");
             }
             else
             {
@@ -259,12 +294,13 @@ public static class HomeView
                         run.Score,
                         run.AccuracyPercent,
                         deltaPart);
-                    ImGui.TextColored(ThemePalette.TextPrimary, rowText);
+                    ImGui.SetCursorPosX(16f);
+                    ThemePalette.TextColored(ThemePalette.TextPrimary, ThemePalette.TrimToWidth(rowText, recentInnerW));
                 }
                 ImGui.PopFont();
             }
-            ImGui.SetCursorPosY(modH - 44f);
-            if (ThemePalette.SecondaryButton("View Analytics & Charts >", new Vector2(triW - 32f, 30f)))
+            ImGui.SetCursorPos(new Vector2(16f, modH - 46f));
+            if (ThemePalette.SecondaryButton("View Analytics & Charts >", new Vector2(recentInnerW, 32f)))
                 onNavigate(NavSection.Statistics);
         }
         ImGui.EndChild();
@@ -287,15 +323,14 @@ public static class HomeView
         {
             var p0 = ImGui.GetWindowPos();
             var dl = ImGui.GetWindowDrawList();
-            ThemePalette.DrawNavIcon(dl, new Vector2(p0.X + 24f, p0.Y + 23f), 7f, icon, ImGui.GetColorU32(accentColor));
-            ImGui.SetCursorPosX(38f);
-            ImGui.TextColored(accentColor, title);
-            ImGui.Spacing();
-            ImGui.PushTextWrapPos(width - 24f);
-            ImGui.TextColored(ThemePalette.TextSecondary, body);
-            ImGui.PopTextWrapPos();
-            ImGui.SetCursorPosY(height - 44f);
-            if (ThemePalette.SecondaryButton(ctaLabel, new Vector2(width - 32f, 30f)))
+            float innerW = width - 32f;
+            ThemePalette.DrawNavIcon(dl, new Vector2(p0.X + 24f, p0.Y + 25f), 7f, icon, ImGui.GetColorU32(accentColor));
+            ImGui.SetCursorPos(new Vector2(40f, 16f));
+            ThemePalette.TextColored(accentColor, ThemePalette.TrimToWidth(title, width - 56f));
+            ImGui.SetCursorPos(new Vector2(16f, 44f));
+            ThemePalette.TextWrappedColored(ThemePalette.TextSecondary, body);
+            ImGui.SetCursorPos(new Vector2(16f, height - 46f));
+            if (ThemePalette.SecondaryButton(ctaLabel, new Vector2(innerW, 32f)))
                 onClick();
         }
         ImGui.EndChild();

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 using ImGuiNET;
 using ORBAIM.Core;
@@ -24,6 +25,7 @@ public sealed class LeaderboardsView
         Action? onRefreshOnline = null,
         Action? onSubmitOnline = null)
     {
+        var accent = ThemePalette.AccentPrimary(accentPreset);
         var softAccent = ThemePalette.AccentSoft(accentPreset);
         float availW = ImGui.GetContentRegionAvail().X;
         var rankInfo = RankCalculator.ResolveRank(rankedProfile.Elo, rankedProfile.MatchesPlayed);
@@ -37,76 +39,100 @@ public sealed class LeaderboardsView
 
         if (_filterIdx >= filterLabels.Length) _filterIdx = 0;
 
-        ImGui.BeginGroup();
-        ImGui.PushFont(imgui.HeadingFont);
-        ImGui.TextUnformatted("Leaderboards & Online Archnemesis Top 100");
-        ImGui.PopFont();
-        ImGui.TextColored(ThemePalette.TextSecondary,
-            $"Current Rank: {rankInfo.DisplayName} ({rankedProfile.Elo:N0} ELO)  ·  Online Rank is exclusively for verified Archnemesis (#100 - #1).");
-        ImGui.EndGroup();
+        float headerStartX = ImGui.GetCursorPosX();
+        const float comboW = 228f;
+        ThemePalette.DrawPageHeader(
+            imgui,
+            "Leaderboards & Online Archnemesis Top 100",
+            string.Format(
+                CultureInfo.InvariantCulture,
+                "Current Rank: {0} ({1:N0} ELO) · Online Rank is exclusively for verified Archnemesis (#100 - #1).",
+                rankInfo.DisplayName,
+                rankedProfile.Elo),
+            rightReservedWidth: _tabIdx == 0 ? comboW + 12f : 0f);
 
         if (_tabIdx == 0)
         {
-            ImGui.SameLine(MathF.Max(420f, availW - 235f));
-            ImGui.SetNextItemWidth(220f);
+            ImGui.SameLine(headerStartX + MathF.Max(360f, availW - comboW));
+            ImGui.SetNextItemWidth(comboW);
             ImGui.Combo("##lb_filter", ref _filterIdx, filterLabels, filterLabels.Length);
         }
-        ImGui.Spacing();
+        ImGui.Dummy(new Vector2(0, ThemePalette.SpaceSm));
 
         if (_tabIdx == 0
-                ? ThemePalette.PrimaryButton("Local Recorded Runs", accentPreset, new Vector2(188f, 30f))
-                : ThemePalette.SecondaryButton("Local Recorded Runs", new Vector2(188f, 30f)))
+                ? ThemePalette.PrimaryButton("Local Recorded Runs", accentPreset, new Vector2(188f, 32f))
+                : ThemePalette.SecondaryButton("Local Recorded Runs", new Vector2(188f, 32f)))
         {
             _tabIdx = 0;
         }
         ImGui.SameLine(0, 8f);
         if (_tabIdx == 1
-                ? ThemePalette.PrimaryButton("Online Archnemesis (Top 100 - #1)", accentPreset, new Vector2(268f, 30f))
-                : ThemePalette.SecondaryButton("Online Archnemesis (Top 100 - #1)", new Vector2(268f, 30f)))
+                ? ThemePalette.PrimaryButton("Online Archnemesis (Top 100 - #1)", accentPreset, new Vector2(268f, 32f))
+                : ThemePalette.SecondaryButton("Online Archnemesis (Top 100 - #1)", new Vector2(268f, 32f)))
         {
             _tabIdx = 1;
             onRefreshOnline?.Invoke();
         }
-        ImGui.Spacing();
+        ImGui.Dummy(new Vector2(0, ThemePalette.SpaceSm));
 
         if (_tabIdx == 1)
         {
-            float cardH = MathF.Max(320f, ImGui.GetContentRegionAvail().Y);
+            float cardH = MathF.Max(340f, ImGui.GetContentRegionAvail().Y);
             ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
-            if (ImGui.BeginChild("lb_online_card", new Vector2(availW, cardH), ImGuiChildFlags.Border))
+            if (ImGui.BeginChild("lb_online_card", new Vector2(availW, cardH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
             {
                 ThemePalette.DrawTopAccentStripe(ImGui.GetWindowDrawList(), ImGui.GetWindowPos(), availW, archEligible ? ThemePalette.Amber : ThemePalette.Border, 2f);
-                ImGui.TextColored(archEligible ? ThemePalette.Amber : ThemePalette.TextMuted,
+
+                float cardInnerW = availW - 32f;
+                ThemePalette.TextWrappedColored(
+                    archEligible ? ThemePalette.Amber : ThemePalette.TextMuted,
                     archEligible
                         ? $"ARCHEMESIS ONLINE STANDING: #{onlineSnap?.LocalOnlineStanding ?? rankInfo.ArchnemesisStanding ?? 100}"
-                        : "ARCHEMESIS EXCLUSIVE ONLINE LADDER (2,500+ ELO & ANTI-CHEAT VERIFIED REQUIRED)");
+                        : "ARCHEMESIS EXCLUSIVE ONLINE LADDER (2,500+ ELO & ANTI-CHEAT VERIFIED REQUIRED)",
+                    ImGui.GetCursorPosX() + cardInnerW);
 
-                ImGui.TextColored(ThemePalette.TextSecondary,
-                    onlineSnap?.StatusMessage ?? "Sync to load verified Archnemesis Top 100 - #1 standings.");
-                ImGui.Spacing();
+                ImGui.Dummy(new Vector2(0, 2f));
+                ThemePalette.TextWrappedColored(
+                    ThemePalette.TextSecondary,
+                    onlineSnap?.StatusMessage ?? "Sync to load verified Archnemesis Top 100 - #1 standings.",
+                    ImGui.GetCursorPosX() + cardInnerW);
+                ImGui.Dummy(new Vector2(0, 8f));
 
-                if (ThemePalette.SecondaryButton("Refresh Board", new Vector2(142f, 30f)))
+                if (ThemePalette.SecondaryButton("Refresh Board", new Vector2(142f, 32f)))
                     onRefreshOnline?.Invoke();
                 if (archEligible)
                 {
                     ImGui.SameLine(0, 8f);
-                    if (ThemePalette.PrimaryButton("Submit / Claim Top 100 Spot", accentPreset, new Vector2(228f, 30f)))
+                    if (ThemePalette.PrimaryButton("Submit / Claim Top 100 Spot", accentPreset, new Vector2(236f, 32f)))
                         onSubmitOnline?.Invoke();
                 }
-                ImGui.Spacing();
+                ImGui.Dummy(new Vector2(0, 8f));
 
                 var entries = onlineSnap?.Entries ?? [];
                 if (entries.Count == 0)
                 {
-                    ImGui.TextColored(ThemePalette.TextSecondary,
-                        archEligible
-                            ? "No verified entries in remote snapshot yet. Click 'Submit / Claim Top 100 Spot' to publish your verified Archnemesis score."
-                            : "Lower tiers (No Rank through Nemesis) compete locally. Reach Archnemesis (2,500+ ELO) with clean telemetry to enter Top 100 - #1.");
+                    ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgNested);
+                    if (ImGui.BeginChild("lb_online_empty", new Vector2(cardInnerW, 130f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+                    {
+                        float msgW = MathF.Min(560f, MathF.Max(220f, cardInnerW - 48f));
+                        ImGui.SetCursorPos(new Vector2((cardInnerW - msgW) * 0.5f, 38f));
+                        ImGui.BeginGroup();
+                        ThemePalette.TextWrappedColored(
+                            ThemePalette.TextSecondary,
+                            archEligible
+                                ? "No verified entries in remote snapshot yet. Click 'Submit / Claim Top 100 Spot' to publish your verified Archnemesis score."
+                                : "Lower tiers (No Rank through Nemesis) compete locally. Reach Archnemesis (2,500+ ELO) with clean telemetry to enter Top 100 - #1.",
+                            ImGui.GetCursorPosX() + msgW);
+                        ImGui.EndGroup();
+                    }
+                    ImGui.EndChild();
+                    ImGui.PopStyleColor();
                 }
                 else
                 {
-                    const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.ScrollY;
-                    if (ImGui.BeginTable("lb_online_table", 7, flags, new Vector2(availW - 34f, cardH - 134f)))
+                    const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.ScrollY;
+                    float tableInnerH = MathF.Max(160f, ImGui.GetContentRegionAvail().Y);
+                    if (ImGui.BeginTable("lb_online_table", 7, flags, new Vector2(cardInnerW, tableInnerH)))
                     {
                         ImGui.TableSetupScrollFreeze(0, 1);
                         ImGui.TableSetupColumn("Standing", ImGuiTableColumnFlags.WidthFixed, 86f);
@@ -123,35 +149,35 @@ public sealed class LeaderboardsView
                             ImGui.TableNextRow();
                             ImGui.TableNextColumn();
                             ImGui.PushFont(imgui.MonoFont);
-                            ImGui.TextColored(e.Standing == 1 ? ThemePalette.Amber : softAccent, $"#{e.Standing}");
+                            ThemePalette.TextColored(e.Standing == 1 ? ThemePalette.Amber : softAccent, $"#{e.Standing}");
                             ImGui.PopFont();
 
                             ImGui.TableNextColumn();
-                            ImGui.TextColored(e.IsLocalPlayer ? ThemePalette.Emerald : ThemePalette.TextPrimary,
+                            ThemePalette.TextColored(e.IsLocalPlayer ? ThemePalette.Emerald : ThemePalette.TextPrimary,
                                 e.IsLocalPlayer ? $"{e.PlayerHandle} (You)" : e.PlayerHandle);
 
                             ImGui.TableNextColumn();
                             ImGui.PushFont(imgui.MonoFont);
-                            ImGui.TextColored(ThemePalette.Amber, $"{e.Elo:N0}");
+                            RenderRightCell(e.Elo.ToString("N0", CultureInfo.InvariantCulture), ThemePalette.Amber);
                             ImGui.PopFont();
 
                             ImGui.TableNextColumn();
                             ImGui.PushFont(imgui.MonoFont);
-                            ImGui.TextUnformatted($"{e.PeakElo:N0}");
+                            RenderRightCell(e.PeakElo.ToString("N0", CultureInfo.InvariantCulture));
                             ImGui.PopFont();
 
                             ImGui.TableNextColumn();
                             ImGui.PushFont(imgui.MonoFont);
-                            ImGui.TextUnformatted($"{e.AvgAccuracy:F1}%");
+                            RenderRightCell(string.Format(CultureInfo.InvariantCulture, "{0:F1}%", e.AvgAccuracy));
                             ImGui.PopFont();
 
                             ImGui.TableNextColumn();
                             ImGui.PushFont(imgui.MonoFont);
-                            ImGui.TextUnformatted($"{e.MatchesPlayed:N0}");
+                            RenderRightCell(e.MatchesPlayed.ToString("N0", CultureInfo.InvariantCulture));
                             ImGui.PopFont();
 
                             ImGui.TableNextColumn();
-                            ImGui.TextColored(ThemePalette.Emerald, e.AntiCheatBadge);
+                            ThemePalette.TextColored(ThemePalette.Emerald, e.AntiCheatBadge);
                         }
                         ImGui.EndTable();
                     }
@@ -164,31 +190,53 @@ public sealed class LeaderboardsView
 
         if (scenarioBests.Count > 0)
         {
-            var accent = ThemePalette.AccentPrimary(accentPreset);
-            float pbCardW = (availW - 36f) * 0.25f;
+            const float pbGap = 12f;
+            float pbCardW = MathF.Floor((availW - pbGap * 3f) / 4f);
+            float pbLastW = availW - (pbCardW + pbGap) * 3f;
+            const float pbCardH = 114f;
+
             for (int i = 0; i < scenarioBests.Count; i++)
             {
                 var pb = scenarioBests[i];
-                if (i % 4 != 0) ImGui.SameLine();
+                int col = i % 4;
+                if (col != 0) ImGui.SameLine(0f, pbGap);
+                else if (i > 0) ImGui.Dummy(new Vector2(0, 4f));
 
+                float cardW = col == 3 ? pbLastW : pbCardW;
                 ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
-                if (ImGui.BeginChild($"lb_pb_{pb.ScenarioId}_{i}", new Vector2(pbCardW, 112f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+                if (ImGui.BeginChild($"lb_pb_{pb.ScenarioId}_{i}", new Vector2(cardW, pbCardH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
                 {
-                    ThemePalette.DrawTopAccentStripe(ImGui.GetWindowDrawList(), ImGui.GetWindowPos(), pbCardW, accent, 2f);
-                    ImGui.TextColored(ThemePalette.TextSecondary, pb.ScenarioName);
-                    ImGui.SameLine(MathF.Max(120f, pbCardW - 42f));
-                    ImGui.TextColored(ThemePalette.Amber, "PB");
+                    ThemePalette.DrawTopAccentStripe(ImGui.GetWindowDrawList(), ImGui.GetWindowPos(), cardW, accent, 2f);
+
+                    float innerW = cardW - 32f;
+                    string pbTag = "PB";
+                    float tagW = ImGui.CalcTextSize(pbTag).X;
+                    string trimmedTitle = ThemePalette.TrimToWidth(pb.ScenarioName, MathF.Max(60f, innerW - tagW - 10f));
+                    ThemePalette.TextColored(ThemePalette.TextSecondary, trimmedTitle);
+                    if (trimmedTitle != pb.ScenarioName && ImGui.IsItemHovered())
+                        ImGui.SetTooltip(pb.ScenarioName);
+
+                    ImGui.SameLine(16f + MathF.Max(80f, innerW - tagW));
+                    ThemePalette.TextColored(ThemePalette.Amber, pbTag);
+
                     ImGui.PushFont(imgui.DisplayFont);
-                    ImGui.TextColored(softAccent, $"{pb.BestScore:N0}");
+                    ThemePalette.TextColored(softAccent, pb.BestScore.ToString("N0", CultureInfo.InvariantCulture));
                     ImGui.PopFont();
+
                     ImGui.PushFont(imgui.MonoFont);
-                    ImGui.TextColored(ThemePalette.TextSecondary, $"Best Acc {pb.BestAccuracy:F1}% · {pb.TotalRuns} runs");
+                    string accText = string.Format(
+                        CultureInfo.InvariantCulture,
+                        "Best Acc {0:F1}% · {1} runs",
+                        pb.BestAccuracy,
+                        pb.TotalRuns);
+                    string trimmedAcc = ThemePalette.TrimToWidth(accText, innerW);
+                    ThemePalette.TextColored(ThemePalette.TextSecondary, trimmedAcc);
                     ImGui.PopFont();
                 }
                 ImGui.EndChild();
                 ImGui.PopStyleColor();
             }
-            ImGui.Spacing();
+            ImGui.Dummy(new Vector2(0, ThemePalette.SpaceSm));
         }
 
         string selectedScenarioId = _filterIdx == 0 ? "ALL" : ScenarioPresets.All[_filterIdx - 1].Id;
@@ -196,26 +244,39 @@ public sealed class LeaderboardsView
             ? topRuns.ToList()
             : topRuns.Where(r => r.ScenarioId == selectedScenarioId || r.ScenarioName == filterLabels[_filterIdx]).ToList();
 
-        float tableCardH = MathF.Max(260f, ImGui.GetContentRegionAvail().Y);
+        float tableCardH = MathF.Max(280f, ImGui.GetContentRegionAvail().Y);
         ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
-        if (ImGui.BeginChild("lb_runs_card", new Vector2(availW, tableCardH), ImGuiChildFlags.Border))
+        if (ImGui.BeginChild("lb_runs_card", new Vector2(availW, tableCardH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
         {
+            float cardInnerW = availW - 32f;
+            ImGui.PushFont(imgui.HeadingFont);
             ImGui.TextUnformatted("Top Recorded Runs");
+            ImGui.PopFont();
             string countText = $"{filteredRuns.Count} entries";
-            ImGui.SameLine(MathF.Max(200f, availW - ImGui.CalcTextSize(countText).X - 28f));
-            ImGui.TextColored(ThemePalette.TextSecondary, countText);
-            ImGui.Spacing();
+            ImGui.SameLine(16f + MathF.Max(200f, cardInnerW - ImGui.CalcTextSize(countText).X));
+            ThemePalette.TextColored(ThemePalette.TextSecondary, countText);
+            ImGui.Dummy(new Vector2(0, 4f));
 
             if (filteredRuns.Count == 0)
             {
-                ImGui.Dummy(new Vector2(0, 24f));
-                ImGui.TextColored(ThemePalette.TextSecondary,
-                    "No runs logged for this filter yet. Finish a training drill to claim the #1 rank.");
+                ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgNested);
+                if (ImGui.BeginChild("lb_runs_empty", new Vector2(cardInnerW, 110f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+                {
+                    float msgW = MathF.Min(520f, MathF.Max(220f, cardInnerW - 48f));
+                    ImGui.SetCursorPos(new Vector2((cardInnerW - msgW) * 0.5f, 38f));
+                    ThemePalette.TextWrappedColored(
+                        ThemePalette.TextSecondary,
+                        "No runs logged for this filter yet. Finish a training drill to claim the #1 rank.",
+                        ImGui.GetCursorPosX() + msgW);
+                }
+                ImGui.EndChild();
+                ImGui.PopStyleColor();
             }
             else
             {
-                const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.ScrollY;
-                if (ImGui.BeginTable("lb_table", 10, flags, new Vector2(availW - 34f, tableCardH - 64f)))
+                const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.ScrollY;
+                float tableInnerH = MathF.Max(160f, ImGui.GetContentRegionAvail().Y);
+                if (ImGui.BeginTable("lb_table", 10, flags, new Vector2(cardInnerW, tableInnerH)))
                 {
                     ImGui.TableSetupScrollFreeze(0, 1);
                     ImGui.TableSetupColumn("Pos", ImGuiTableColumnFlags.WidthFixed, 54f);
@@ -244,33 +305,33 @@ public sealed class LeaderboardsView
                             2 => new Vector4(0.86f, 0.56f, 0.36f, 1f),
                             _ => ThemePalette.TextPrimary
                         };
-                        ImGui.TextColored(rankCol, $"#{i + 1}");
+                        ThemePalette.TextColored(rankCol, $"#{i + 1}");
                         ImGui.PopFont();
 
                         ImGui.TableNextColumn();
                         ImGui.TextUnformatted(run.ScenarioName);
 
                         ImGui.TableNextColumn();
-                        ImGui.TextColored(ThemePalette.TextSecondary, run.Difficulty);
+                        ThemePalette.TextColored(ThemePalette.TextSecondary, run.Difficulty);
 
                         ImGui.TableNextColumn();
                         ImGui.PushFont(imgui.MonoFont);
-                        ImGui.TextColored(softAccent, $"{run.Score:N0}");
+                        RenderRightCell(run.Score.ToString("N0", CultureInfo.InvariantCulture), softAccent);
                         ImGui.PopFont();
 
                         ImGui.TableNextColumn();
                         ImGui.PushFont(imgui.MonoFont);
-                        ImGui.TextUnformatted($"{run.AccuracyPercent:F1}%");
+                        RenderRightCell(string.Format(CultureInfo.InvariantCulture, "{0:F1}%", run.AccuracyPercent));
                         ImGui.PopFont();
 
                         ImGui.TableNextColumn();
                         ImGui.PushFont(imgui.MonoFont);
-                        ImGui.TextUnformatted(run.AvgReactionMs > 0 ? $"{Math.Round(run.AvgReactionMs)}ms" : "—");
+                        RenderRightCell(run.AvgReactionMs > 0 ? string.Format(CultureInfo.InvariantCulture, "{0:F0} ms", Math.Round(run.AvgReactionMs)) : "—");
                         ImGui.PopFont();
 
                         ImGui.TableNextColumn();
                         ImGui.PushFont(imgui.MonoFont);
-                        ImGui.TextUnformatted($"{run.HitsPerMinute:F1}");
+                        RenderRightCell(string.Format(CultureInfo.InvariantCulture, "{0:F1}", run.HitsPerMinute));
                         ImGui.PopFont();
 
                         ImGui.TableNextColumn();
@@ -279,12 +340,12 @@ public sealed class LeaderboardsView
                         ImGui.TableNextColumn();
                         string acBadge = string.IsNullOrWhiteSpace(run.AntiCheatStatus) ? "Verified" : run.AntiCheatStatus;
                         Vector4 acCol = acBadge == "Verified" ? ThemePalette.Emerald : (acBadge == "Flagged" ? ThemePalette.Rose : ThemePalette.Amber);
-                        ImGui.TextColored(acCol, acBadge);
+                        ThemePalette.TextColored(acCol, acBadge);
 
                         ImGui.TableNextColumn();
-                        string date = DateTime.TryParse(run.CreatedAtUtc, out var dt) ? dt.ToLocalTime().ToString("yyyy-MM-dd") : run.CreatedAtUtc;
+                        string date = DateTime.TryParse(run.CreatedAtUtc, out var dt) ? dt.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : run.CreatedAtUtc;
                         ImGui.PushFont(imgui.MonoFont);
-                        ImGui.TextColored(ThemePalette.TextMuted, date);
+                        ThemePalette.TextColored(ThemePalette.TextMuted, date);
                         ImGui.PopFont();
                     }
 
@@ -294,5 +355,17 @@ public sealed class LeaderboardsView
         }
         ImGui.EndChild();
         ImGui.PopStyleColor();
+    }
+
+    private static void RenderRightCell(string text, Vector4? color = null)
+    {
+        float cellAvailW = ImGui.GetContentRegionAvail().X;
+        float textW = ImGui.CalcTextSize(text).X;
+        if (cellAvailW > textW)
+            ImGui.SetCursorPosX(ImGui.GetCursorPosX() + cellAvailW - textW);
+        if (color.HasValue)
+            ThemePalette.TextColored(color.Value, text);
+        else
+            ImGui.TextUnformatted(text);
     }
 }

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 using ImGuiNET;
 using ORBAIM.Core;
@@ -53,6 +54,60 @@ public sealed class SettingsView
     private float _savedBannerTimer;
     private readonly CrosshairStudioPanel _studioPanel = new();
 
+    private readonly struct FormGrid
+    {
+        public readonly float StartX;
+        public readonly float PanelInnerW;
+        public readonly float LabelW;
+        public readonly float CtrlStartX;
+        public readonly float CtrlW;
+        public readonly float WideCtrlW;
+        public readonly float SliderW;
+        public readonly float ValBoxW;
+        public readonly float ValGap;
+
+        public FormGrid(float startX, float panelInnerW)
+        {
+            StartX = startX;
+            PanelInnerW = MathF.Max(260f, panelInnerW);
+            LabelW = MathF.Clamp(MathF.Floor(PanelInnerW * 0.34f), 175f, 244f);
+            const float formColGap = 12f;
+            ValBoxW = 74f;
+            ValGap = 8f;
+            CtrlStartX = StartX + LabelW + formColGap;
+            float remainingW = MathF.Max(180f, PanelInnerW - LabelW - formColGap);
+            CtrlW = MathF.Min(360f, remainingW);
+            WideCtrlW = MathF.Min(480f, remainingW);
+            SliderW = MathF.Max(100f, CtrlW - ValBoxW - ValGap);
+        }
+
+        public void DrawRowLabel(string label)
+        {
+            ImGui.SetCursorPosX(StartX);
+            ImGui.AlignTextToFramePadding();
+            ThemePalette.TextColored(ThemePalette.TextSecondary, ThemePalette.TrimToWidth(label, LabelW));
+            ImGui.SameLine(CtrlStartX);
+        }
+
+        public void DrawValuePill(ImGuiController imgui, string formatted)
+        {
+            var dl = ImGui.GetWindowDrawList();
+            ImGui.SameLine(CtrlStartX + SliderW + ValGap);
+            var boxMin = ImGui.GetCursorScreenPos();
+            var boxMax = boxMin + new Vector2(ValBoxW, ImGui.GetFrameHeight());
+            dl.AddRectFilled(boxMin, boxMax, ImGui.GetColorU32(ThemePalette.BgNested), 5f);
+            dl.AddRect(boxMin, boxMax, ImGui.GetColorU32(ThemePalette.Border), 5f);
+
+            ImGui.PushFont(imgui.MonoFont);
+            var ts = ImGui.CalcTextSize(formatted);
+            float tx = boxMin.X + MathF.Max(6f, (ValBoxW - ts.X) * 0.5f);
+            float ty = boxMin.Y + (ImGui.GetFrameHeight() - ts.Y) * 0.5f;
+            dl.AddText(new Vector2(tx, ty), ImGui.GetColorU32(ThemePalette.TextPrimary), formatted);
+            ImGui.PopFont();
+            ImGui.Dummy(new Vector2(ValBoxW, ImGui.GetFrameHeight()));
+        }
+    }
+
     public SettingsView(UserSettings initial)
     {
         _draft = initial;
@@ -90,134 +145,159 @@ public sealed class SettingsView
         var accent = ThemePalette.AccentPrimary(_draft.AccentPreset);
         var softAccent = ThemePalette.AccentSoft(_draft.AccentPreset);
 
-        // Header + Reset All + Save Settings CTA
-        ImGui.BeginGroup();
-        ImGui.PushFont(imgui.HeadingFont);
-        ImGui.TextUnformatted("Settings");
-        ImGui.PopFont();
-        ImGui.TextColored(ThemePalette.TextSecondary,
-            "All configuration categories persist offline inside SQLite and apply immediately upon saving.");
-        ImGui.EndGroup();
+        // Header + Reset All + Save Settings CTA (never clipped on right window edge)
+        const float resetW = 160f;
+        const float saveW = 174f;
+        const float btnGap = 8f;
+        const float rightBtnsW = resetW + btnGap + saveW;
+        float headerStartX = ImGui.GetCursorPosX();
+        bool stackHeaderBtns = availW < 760f;
 
-        ImGui.SameLine(MathF.Max(420f, availW - 348f));
-        if (ThemePalette.SecondaryButton("Reset All Defaults", new Vector2(160f, 36f)))
+        ThemePalette.DrawPageHeader(
+            imgui,
+            "Settings",
+            "All configuration categories persist offline inside SQLite and apply immediately upon saving.",
+            rightReservedWidth: stackHeaderBtns ? 0f : rightBtnsW + 16f);
+
+        if (stackHeaderBtns)
+            ImGui.Dummy(new Vector2(0, 4f));
+        else
+            ImGui.SameLine(headerStartX + availW - rightBtnsW);
+
+        if (ThemePalette.SecondaryButton("Reset All Defaults", new Vector2(resetW, 36f)))
         {
             _draft = new UserSettings();
             onLiveCrosshairChanged?.Invoke(_draft.Crosshair);
             onSaveSettings(_draft);
             _savedBannerTimer = 2.5f;
         }
-        ImGui.SameLine();
+        ImGui.SameLine(0f, btnGap);
         string btnLabel = _savedBannerTimer > 0f ? "Settings Saved" : "Save Settings";
-        if (ThemePalette.PrimaryButton(btnLabel, _draft.AccentPreset, new Vector2(174f, 36f)))
+        if (ThemePalette.PrimaryButton(btnLabel, _draft.AccentPreset, new Vector2(saveW, 36f)))
         {
             onSaveSettings(_draft);
             _savedBannerTimer = 2.5f;
         }
-        ImGui.Spacing();
+        ImGui.Dummy(new Vector2(0, ThemePalette.SpaceSm));
 
-        float navW = 224f;
-        float contentW = MathF.Max(420f, availW - navW - 14f);
+        const float navW = 224f;
+        const float colGap = 14f;
+        float contentW = MathF.Max(360f, availW - navW - colGap);
         float bodyH = MathF.Max(460f, ImGui.GetContentRegionAvail().Y);
 
-        // Left Category Navigation Rail
+        // Left Category Navigation Rail (Left-Aligned Pill + Accent Bar)
         ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
         if (ImGui.BeginChild("set_category_rail", new Vector2(navW, bodyH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
         {
-            ImGui.TextColored(ThemePalette.TextMuted, "CATEGORIES");
-            ImGui.Spacing();
+            ThemePalette.TextColored(ThemePalette.TextMuted, "CATEGORIES");
+            ImGui.Dummy(new Vector2(0, 4f));
 
+            var dl = ImGui.GetWindowDrawList();
+            float rowW = navW - 32f;
+            const float rowH = 36f;
+
+            ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(8f, 4f));
             foreach (var cat in Categories)
             {
                 bool active = _activeCategory == cat.Category;
                 var rowStart = ImGui.GetCursorScreenPos();
-                float rowW = navW - 32f;
+                var rowMax = new Vector2(rowStart.X + rowW, rowStart.Y + rowH);
+
+                if (ImGui.InvisibleButton($"##set_cat_{cat.Category}", new Vector2(rowW, rowH)))
+                    _activeCategory = cat.Category;
+
+                bool hovered = ImGui.IsItemHovered();
+                float weight = ThemePalette.SmoothWeight($"set_cat_{cat.Category}", active || hovered, deltaSeconds, 16f);
+
                 if (active)
                 {
-                    ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(accent.X, accent.Y, accent.Z, 0.18f));
-                    ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(accent.X, accent.Y, accent.Z, 0.24f));
-                    ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(accent.X, accent.Y, accent.Z, 0.30f));
-                    ImGui.PushStyleColor(ImGuiCol.Border, new Vector4(accent.X, accent.Y, accent.Z, 0.55f));
+                    dl.AddRectFilled(rowStart, rowMax, ImGui.GetColorU32(new Vector4(accent.X, accent.Y, accent.Z, 0.20f)), 6f);
+                    dl.AddRect(rowStart, rowMax, ImGui.GetColorU32(new Vector4(accent.X, accent.Y, accent.Z, 0.55f)), 6f);
+                    dl.AddRectFilled(
+                        new Vector2(rowStart.X + 2f, rowStart.Y + 6f),
+                        new Vector2(rowStart.X + 5f, rowMax.Y - 6f),
+                        ImGui.GetColorU32(softAccent),
+                        1.5f);
                 }
-                else
+                else if (weight > 0.01f)
                 {
-                    ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0, 0, 0, 0));
-                    ImGui.PushStyleColor(ImGuiCol.ButtonHovered, ThemePalette.BgElevated);
-                    ImGui.PushStyleColor(ImGuiCol.ButtonActive, ThemePalette.BgNested);
-                    ImGui.PushStyleColor(ImGuiCol.Border, new Vector4(0, 0, 0, 0));
+                    dl.AddRectFilled(
+                        rowStart,
+                        rowMax,
+                        ImGui.GetColorU32(new Vector4(ThemePalette.BgElevated.X, ThemePalette.BgElevated.Y, ThemePalette.BgElevated.Z, weight * 0.95f)),
+                        6f);
+                    dl.AddRect(
+                        rowStart,
+                        rowMax,
+                        ImGui.GetColorU32(new Vector4(ThemePalette.BorderSubtle.X, ThemePalette.BorderSubtle.Y, ThemePalette.BorderSubtle.Z, weight * 0.7f)),
+                        6f);
                 }
 
                 string titleText = cat.Category == SettingsCategory.Updates && (updaterSnap?.UpdateAvailable ?? false)
                     ? $"{cat.Title} *"
                     : cat.Title;
-
-                if (ImGui.Button($"{titleText}##set_cat_{cat.Category}", new Vector2(rowW, 38f)))
-                    _activeCategory = cat.Category;
-
-                if (active)
-                {
-                    ImGui.GetWindowDrawList().AddRectFilled(
-                        new Vector2(rowStart.X, rowStart.Y + 6f),
-                        new Vector2(rowStart.X + 3f, rowStart.Y + 32f),
-                        ImGui.GetColorU32(softAccent),
-                        1.5f);
-                }
-
-                ImGui.PopStyleColor(4);
+                string trimmedTitle = ThemePalette.TrimToWidth(titleText, rowW - 22f);
+                var ts = ImGui.CalcTextSize(trimmedTitle);
+                uint textCol = ImGui.GetColorU32(active ? ThemePalette.TextPrimary : (hovered ? ThemePalette.TextPrimary : ThemePalette.TextSecondary));
+                dl.AddText(new Vector2(rowStart.X + 14f, rowStart.Y + (rowH - ts.Y) * 0.5f), textCol, trimmedTitle);
             }
+            ImGui.PopStyleVar();
         }
         ImGui.EndChild();
         ImGui.PopStyleColor();
 
-        ImGui.SameLine();
+        ImGui.SameLine(0f, colGap);
 
-        // Right Active Settings Panel
+        // Right Active Settings Panel (reserving scrollbar width so controls never clip)
         var activeMeta = Categories.First(c => c.Category == _activeCategory);
         ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
         if (ImGui.BeginChild("set_category_panel", new Vector2(contentW, bodyH), ImGuiChildFlags.Border))
         {
             ThemePalette.DrawTopAccentStripe(ImGui.GetWindowDrawList(), ImGui.GetWindowPos(), contentW, accent, 2f);
 
+            float panelInnerW = MathF.Max(260f, contentW - 44f);
+            float panelStartX = ImGui.GetCursorPosX();
+            var form = new FormGrid(panelStartX, panelInnerW);
+
             ImGui.PushFont(imgui.HeadingFont);
             ImGui.TextUnformatted(activeMeta.Title);
             ImGui.PopFont();
-            ImGui.TextColored(ThemePalette.TextSecondary, activeMeta.Subtitle);
+            ThemePalette.TextWrappedColored(ThemePalette.TextSecondary, activeMeta.Subtitle, panelStartX + panelInnerW);
+            ImGui.Dummy(new Vector2(0, 4f));
             ImGui.Separator();
-            ImGui.Spacing();
-
-            float ctrlW = MathF.Min(360f, contentW * 0.52f);
+            ImGui.Dummy(new Vector2(0, 6f));
 
             switch (_activeCategory)
             {
                 case SettingsCategory.Appearance:
-                    RenderAppearanceSection(ctrlW);
+                    RenderAppearanceSection(form);
                     break;
                 case SettingsCategory.Weapons:
-                    RenderWeaponsSection(imgui, contentW, ctrlW, softAccent);
+                    RenderWeaponsSection(panelInnerW, softAccent);
                     break;
                 case SettingsCategory.AimingAds:
-                    RenderAimingAdsSection(imgui, ctrlW, softAccent);
+                    RenderAimingAdsSection(imgui, form, softAccent);
                     break;
                 case SettingsCategory.OnlineAntiCheat:
-                    RenderOnlineAntiCheatSection(imgui, contentW, ctrlW, softAccent, antiCheatReport, rankedProfile, onRefreshOnlineBoard);
+                    RenderOnlineAntiCheatSection(imgui, form, softAccent, antiCheatReport, rankedProfile, onRefreshOnlineBoard);
                     break;
                 case SettingsCategory.SystemTray:
-                    RenderSystemTraySection(ctrlW, softAccent);
+                    RenderSystemTraySection(form, softAccent);
                     break;
                 case SettingsCategory.Crosshair:
-                    RenderCrosshairSection(imgui, deltaSeconds, contentW, onLiveCrosshairChanged, presets, onSavePreset, onOpenOverlayTab);
+                    RenderCrosshairSection(imgui, deltaSeconds, panelInnerW, onLiveCrosshairChanged, presets, onSavePreset, onOpenOverlayTab);
                     break;
                 case SettingsCategory.Performance:
-                    RenderPerformanceSection(ctrlW, softAccent);
+                    RenderPerformanceSection(form, softAccent);
                     break;
                 case SettingsCategory.Input:
-                    RenderInputSection(imgui, ctrlW, softAccent);
+                    RenderInputSection(imgui, form, softAccent);
                     break;
                 case SettingsCategory.Audio:
-                    RenderAudioSection(ctrlW);
+                    RenderAudioSection(imgui, form);
                     break;
                 case SettingsCategory.Updates:
-                    RenderUpdatesSection(imgui, contentW, softAccent, updaterSnap, onCheckUpdates, onDownloadInstallUpdate);
+                    RenderUpdatesSection(imgui, panelInnerW, softAccent, updaterSnap, onCheckUpdates, onDownloadInstallUpdate);
                     break;
             }
         }
@@ -225,28 +305,35 @@ public sealed class SettingsView
         ImGui.PopStyleColor();
     }
 
-    private void RenderAppearanceSection(float ctrlW)
+    private void RenderAppearanceSection(FormGrid form)
     {
         int accIdx = Math.Max(0, Array.IndexOf(AccentPresets, _draft.AccentPreset));
-        ImGui.SetNextItemWidth(ctrlW);
-        if (ImGui.Combo("Theme Accent", ref accIdx, AccentPresets, AccentPresets.Length))
+        form.DrawRowLabel("Theme Accent");
+        ImGui.SetNextItemWidth(form.CtrlW);
+        if (ImGui.Combo("##Theme Accent", ref accIdx, AccentPresets, AccentPresets.Length))
             _draft = _draft with { AccentPreset = AccentPresets[accIdx] };
 
         int modeIdx = Math.Max(0, Array.IndexOf(DisplayModes, _draft.DisplayMode));
-        ImGui.SetNextItemWidth(ctrlW);
-        if (ImGui.Combo("Display Mode", ref modeIdx, DisplayModes, DisplayModes.Length))
+        form.DrawRowLabel("Display Mode");
+        ImGui.SetNextItemWidth(form.CtrlW);
+        if (ImGui.Combo("##Display Mode", ref modeIdx, DisplayModes, DisplayModes.Length))
             _draft = _draft with { DisplayMode = DisplayModes[modeIdx] };
 
         int resIdx = Math.Max(0, Array.IndexOf(Resolutions, _draft.Resolution));
-        ImGui.SetNextItemWidth(ctrlW);
-        if (ImGui.Combo("Windowed Target Resolution", ref resIdx, Resolutions, Resolutions.Length))
+        form.DrawRowLabel("Windowed Target Resolution");
+        ImGui.SetNextItemWidth(form.CtrlW);
+        if (ImGui.Combo("##Windowed Target Resolution", ref resIdx, Resolutions, Resolutions.Length))
             _draft = _draft with { Resolution = Resolutions[resIdx] };
 
-        ImGui.Spacing();
-        ImGui.TextColored(ThemePalette.TextMuted, "Accent preview applies across sidebar selection, cards, and 3D arena grid glow.");
+        ImGui.Dummy(new Vector2(0, 6f));
+        ImGui.SetCursorPosX(form.StartX);
+        ThemePalette.TextWrappedColored(
+            ThemePalette.TextMuted,
+            "Accent preview applies across sidebar selection, cards, and 3D arena grid glow.",
+            form.StartX + form.PanelInnerW);
     }
 
-    private void RenderWeaponsSection(ImGuiController imgui, float contentW, float ctrlW, Vector4 softAccent)
+    private void RenderWeaponsSection(float panelInnerW, Vector4 softAccent)
     {
         var wpn = _draft.Weapon;
         bool showWeapon = wpn.ShowWeapon && wpn.WeaponKind != TrainingWeaponKind.None;
@@ -259,51 +346,62 @@ public sealed class SettingsView
             wpn = _draft.Weapon;
         }
 
-        ImGui.Spacing();
-        ImGui.TextColored(ThemePalette.TextSecondary, "Select Active Training Weapon:");
-        ImGui.Spacing();
+        ImGui.Dummy(new Vector2(0, 4f));
+        ThemePalette.TextColored(ThemePalette.TextSecondary, "Select Active Training Weapon:");
+        ImGui.Dummy(new Vector2(0, 4f));
 
         bool isRifle = wpn.ShowWeapon && wpn.WeaponKind == TrainingWeaponKind.AssaultRifle;
         bool isSniper = wpn.ShowWeapon && wpn.WeaponKind == TrainingWeaponKind.Sniper;
         bool isHidden = !wpn.ShowWeapon || wpn.WeaponKind == TrainingWeaponKind.None;
 
+        float boxW = MathF.Min(680f, panelInnerW);
+        const float btnGap = 10f;
+        float wpnBtnW = MathF.Min(210f, MathF.Floor((boxW - btnGap * 2f) * 0.38f));
+        float hideBtnW = MathF.Max(104f, MathF.Min(136f, boxW - wpnBtnW * 2f - btnGap * 2f));
+
         if (isRifle
-                ? ThemePalette.PrimaryButton("Assault Rifle (Selected)", _draft.AccentPreset, new Vector2(204f, 36f))
-                : ThemePalette.SecondaryButton("Assault Rifle", new Vector2(204f, 36f)))
+                ? ThemePalette.PrimaryButton("Assault Rifle (Selected)", _draft.AccentPreset, new Vector2(wpnBtnW, 36f))
+                : ThemePalette.SecondaryButton("Assault Rifle", new Vector2(wpnBtnW, 36f)))
         {
             _draft = _draft with { Weapon = wpn with { ShowWeapon = true, WeaponKind = TrainingWeaponKind.AssaultRifle } };
         }
-        ImGui.SameLine(0, 10f);
+        ImGui.SameLine(0f, btnGap);
         if (isSniper
-                ? ThemePalette.PrimaryButton("Sniper Rifle (Selected)", _draft.AccentPreset, new Vector2(204f, 36f))
-                : ThemePalette.SecondaryButton("Sniper Rifle", new Vector2(204f, 36f)))
+                ? ThemePalette.PrimaryButton("Sniper Rifle (Selected)", _draft.AccentPreset, new Vector2(wpnBtnW, 36f))
+                : ThemePalette.SecondaryButton("Sniper Rifle", new Vector2(wpnBtnW, 36f)))
         {
             _draft = _draft with { Weapon = wpn with { ShowWeapon = true, WeaponKind = TrainingWeaponKind.Sniper } };
         }
-        ImGui.SameLine(0, 10f);
+        ImGui.SameLine(0f, btnGap);
         if (isHidden
-                ? ThemePalette.PrimaryButton("Hide Weapon", "Violet", new Vector2(126f, 36f))
-                : ThemePalette.SecondaryButton("Hide Weapon", new Vector2(126f, 36f)))
+                ? ThemePalette.PrimaryButton("Hide Weapon", "Violet", new Vector2(hideBtnW, 36f))
+                : ThemePalette.SecondaryButton("Hide Weapon", new Vector2(hideBtnW, 36f)))
         {
             _draft = _draft with { Weapon = wpn with { ShowWeapon = false, WeaponKind = TrainingWeaponKind.None } };
         }
 
-        ImGui.Spacing();
+        ImGui.Dummy(new Vector2(0, 4f));
         bool leftHanded = _draft.Weapon.LeftHanded;
         if (ImGui.Checkbox("Left-Handed Weapon Viewmodel", ref leftHanded))
             _draft = _draft with { Weapon = _draft.Weapon with { LeftHanded = leftHanded } };
 
-        ImGui.Spacing();
-        float boxW = MathF.Min(640f, contentW - 40f);
+        ImGui.Dummy(new Vector2(0, 6f));
+        float infoBoxH = boxW < 540f ? 210f : 180f;
         ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgNested);
-        if (ImGui.BeginChild("weapon_info_box", new Vector2(boxW, 134f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+        if (ImGui.BeginChild("weapon_info_box", new Vector2(boxW, infoBoxH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
         {
-            ImGui.TextColored(softAccent, "3D Viewmodel & ADS Integration");
-            ImGui.PushTextWrapPos(boxW - 28f);
-            ImGui.TextColored(ThemePalette.TextSecondary,
-                "• Assault Rifle: Compact carbine chassis with holographic reflex sight, reactive kickback, and muzzle flash tuned for Gridshot, Tracking, and Target Switching.\n" +
-                "• Sniper Rifle: Long-barrel bolt-action chassis with elevated optical scope. Right-click ADS engages tactical scope stadia framing while preserving raw crosshair precision.");
-            ImGui.PopTextWrapPos();
+            float wrapRight = ImGui.GetCursorPosX() + boxW - 32f;
+            ThemePalette.TextColored(softAccent, "3D Viewmodel & ADS Integration");
+            ImGui.Dummy(new Vector2(0, 4f));
+            ThemePalette.TextWrappedColored(
+                ThemePalette.TextSecondary,
+                "• Assault Rifle: Compact carbine chassis with holographic reflex sight, reactive kickback, and muzzle flash tuned for Gridshot, Tracking, and Target Switching.",
+                wrapRight);
+            ImGui.Dummy(new Vector2(0, 4f));
+            ThemePalette.TextWrappedColored(
+                ThemePalette.TextSecondary,
+                "• Sniper Rifle: Long-barrel bolt-action chassis with elevated optical scope. Right-click ADS engages tactical scope stadia framing while preserving raw crosshair precision.",
+                wrapRight);
         }
         ImGui.EndChild();
         ImGui.PopStyleColor();
@@ -311,8 +409,7 @@ public sealed class SettingsView
 
     private void RenderOnlineAntiCheatSection(
         ImGuiController imgui,
-        float contentW,
-        float ctrlW,
+        FormGrid form,
         Vector4 softAccent,
         AntiCheatReport? report,
         RankedProfile? rankedProfile,
@@ -321,20 +418,24 @@ public sealed class SettingsView
         var online = _draft.OnlineRank;
 
         string handleBuf = online.PlayerHandle ?? "ORBAIM_Player";
-        ImGui.SetNextItemWidth(ctrlW);
-        if (ImGui.InputText("Archnemesis Online Handle", ref handleBuf, 24))
+        form.DrawRowLabel("Archnemesis Online Handle");
+        ImGui.SetNextItemWidth(form.CtrlW);
+        if (ImGui.InputText("##Archnemesis Online Handle", ref handleBuf, 24))
             _draft = _draft with { OnlineRank = online with { PlayerHandle = OnlineLeaderboardLogic.SanitizeHandle(handleBuf) } };
 
         string endpointBuf = online.LeaderboardEndpointUrl ?? string.Empty;
-        ImGui.SetNextItemWidth(MathF.Min(560f, contentW - 44f));
-        if (ImGui.InputTextWithHint("Leaderboard Feed URL (Optional HTTPS)", OnlineLeaderboardLogic.DefaultSnapshotUrl, ref endpointBuf, 256))
+        form.DrawRowLabel("Leaderboard Feed URL (Optional HTTPS)");
+        ImGui.SetNextItemWidth(form.WideCtrlW);
+        if (ImGui.InputTextWithHint("##Leaderboard Feed URL (Optional HTTPS)", OnlineLeaderboardLogic.DefaultSnapshotUrl, ref endpointBuf, 256))
             _draft = _draft with { OnlineRank = _draft.OnlineRank with { LeaderboardEndpointUrl = endpointBuf.Trim() } };
 
+        ImGui.Dummy(new Vector2(0, 2f));
+        ImGui.SetCursorPosX(form.StartX);
         bool autoSync = _draft.OnlineRank.AutoSyncArchnemesis;
         if (ImGui.Checkbox("Auto-sync Online Archnemesis Top 100 (#100 - #1) leaderboard", ref autoSync))
             _draft = _draft with { OnlineRank = _draft.OnlineRank with { AutoSyncArchnemesis = autoSync } };
 
-        ImGui.Spacing();
+        ImGui.Dummy(new Vector2(0, 6f));
 
         var acReport = report ?? AntiCheatMonitor.CreateCleanBaseline();
         Vector4 acCol = acReport.Verdict switch
@@ -344,37 +445,46 @@ public sealed class SettingsView
             _ => ThemePalette.Amber
         };
 
-        float boxW = MathF.Min(640f, contentW - 40f);
+        float boxW = MathF.Min(680f, form.PanelInnerW);
+        float boxH = boxW < 540f ? 248f : 224f;
         ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgNested);
         ImGui.PushStyleColor(ImGuiCol.Border, acCol);
-        if (ImGui.BeginChild("ac_shield_box", new Vector2(boxW, 186f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+        if (ImGui.BeginChild("ac_shield_box", new Vector2(boxW, boxH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
         {
-            ImGui.TextColored(acCol, $"ORBAIM ANTI-CHEAT SHIELD  ·  {acReport.BadgeLabel.ToUpperInvariant()}");
-            ImGui.PushTextWrapPos(boxW - 28f);
-            ImGui.TextColored(ThemePalette.TextPrimary, acReport.Summary);
-            ImGui.PopTextWrapPos();
+            float wrapRight = ImGui.GetCursorPosX() + boxW - 32f;
+            ThemePalette.TextWrappedColored(acCol, $"ORBAIM ANTI-CHEAT SHIELD · {acReport.BadgeLabel.ToUpperInvariant()}", wrapRight);
+            ImGui.Dummy(new Vector2(0, 2f));
+            ThemePalette.TextWrappedColored(ThemePalette.TextPrimary, acReport.Summary, wrapRight);
 
-            ImGui.Spacing();
+            ImGui.Dummy(new Vector2(0, 4f));
             ImGui.PushFont(imgui.MonoFont);
-            ImGui.TextColored(ThemePalette.TextSecondary,
-                $"Hardware Raw Input Ratio: {acReport.HardwareInputRatio * 100.0:F1}%   ·   Injected Events: {acReport.InjectedEvents}   ·   Clock Drift: {acReport.ClockDriftRatio * 100.0:F1}%");
-            ImGui.TextColored(ThemePalette.TextSecondary,
+            ThemePalette.TextWrappedColored(
+                ThemePalette.TextSecondary,
+                string.Format(
+                    CultureInfo.InvariantCulture,
+                    "Hardware Raw Input Ratio: {0:F1}% · Injected Events: {1} · Clock Drift: {2:F1}%",
+                    acReport.HardwareInputRatio * 100.0,
+                    acReport.InjectedEvents,
+                    acReport.ClockDriftRatio * 100.0),
+                wrapRight);
+            ThemePalette.TextColored(
+                ThemePalette.TextSecondary,
                 $"SQLite Integrity Seal: {(acReport.IntegrityValid ? "Valid (SHA-256 Verified)" : "Mismatch Detected")}");
             ImGui.PopFont();
 
             bool isArch = rankedProfile is not null &&
                           RankCalculator.ResolveRank(rankedProfile.Elo, rankedProfile.MatchesPlayed).Tier == RankTier.Archnemesis;
-            ImGui.Spacing();
-            ImGui.PushTextWrapPos(boxW - 28f);
-            ImGui.TextColored(isArch ? softAccent : ThemePalette.TextMuted,
+            ImGui.Dummy(new Vector2(0, 4f));
+            ThemePalette.TextWrappedColored(
+                isArch ? softAccent : ThemePalette.TextMuted,
                 isArch
                     ? "Archnemesis (2,500+ ELO) unlocked: Your verified matches qualify for Online Rank Top 100 - #1."
-                    : "Online Rank Exclusion Policy: Players below Archnemesis (2,500 ELO) or flagged by Anti-Cheat cannot appear on the Online Top 100 - #1 ladder.");
-            ImGui.PopTextWrapPos();
+                    : "Online Rank Exclusion Policy: Players below Archnemesis (2,500 ELO) or flagged by Anti-Cheat cannot appear on the Online Top 100 - #1 ladder.",
+                wrapRight);
 
             if (onRefreshOnlineBoard is not null)
             {
-                ImGui.SetCursorPosY(140f);
+                ImGui.Dummy(new Vector2(0, 8f));
                 if (ThemePalette.SecondaryButton("Sync Online Archnemesis Board", new Vector2(246f, 32f)))
                     onRefreshOnlineBoard();
             }
@@ -383,7 +493,7 @@ public sealed class SettingsView
         ImGui.PopStyleColor(2);
     }
 
-    private void RenderAimingAdsSection(ImGuiController imgui, float ctrlW, Vector4 softAccent)
+    private void RenderAimingAdsSection(ImGuiController imgui, FormGrid form, Vector4 softAccent)
     {
         var ads = _draft.Ads;
 
@@ -391,53 +501,68 @@ public sealed class SettingsView
         if (ImGui.Checkbox("Enable Aim Down Sights (ADS)", ref enabled))
             _draft = _draft with { Ads = ads with { Enabled = enabled } };
 
-        ImGui.Spacing();
+        ImGui.Dummy(new Vector2(0, 4f));
 
         int btnIdx = (int)ads.ActivationButton;
-        ImGui.SetNextItemWidth(ctrlW);
-        if (ImGui.Combo("ADS Activation Button", ref btnIdx, AdsButtonLabels, AdsButtonLabels.Length))
+        form.DrawRowLabel("ADS Activation Button");
+        ImGui.SetNextItemWidth(form.CtrlW);
+        if (ImGui.Combo("##ADS Activation Button", ref btnIdx, AdsButtonLabels, AdsButtonLabels.Length))
             _draft = _draft with { Ads = ads with { ActivationButton = (AdsActivationButton)btnIdx } };
 
         int modeIdx = (int)ads.Mode;
-        ImGui.SetNextItemWidth(ctrlW);
-        if (ImGui.Combo("Activation Mode", ref modeIdx, AdsModeLabels, AdsModeLabels.Length))
+        form.DrawRowLabel("Activation Mode");
+        ImGui.SetNextItemWidth(form.CtrlW);
+        if (ImGui.Combo("##Activation Mode", ref modeIdx, AdsModeLabels, AdsModeLabels.Length))
             _draft = _draft with { Ads = ads with { Mode = (AdsActivationMode)modeIdx } };
 
         float sensMult = ads.SensitivityMultiplier;
-        ImGui.SetNextItemWidth(ctrlW);
-        if (ImGui.SliderFloat("ADS Sensitivity Multiplier", ref sensMult, 0.20f, 1.50f, "%.2fx"))
+        form.DrawRowLabel("ADS Sensitivity Multiplier");
+        ImGui.SetNextItemWidth(form.SliderW);
+        if (ImGui.SliderFloat("##ADS Sensitivity Multiplier", ref sensMult, 0.20f, 1.50f, " "))
             _draft = _draft with { Ads = ads with { SensitivityMultiplier = MathF.Round(sensMult, 2) } };
+        form.DrawValuePill(imgui, string.Format(CultureInfo.InvariantCulture, "{0:F2}x", sensMult));
 
         float fovMult = ads.FovMultiplier;
-        ImGui.SetNextItemWidth(ctrlW);
-        if (ImGui.SliderFloat("ADS FOV / Zoom Multiplier", ref fovMult, 0.45f, 1.00f, "%.2fx"))
+        form.DrawRowLabel("ADS FOV / Zoom Multiplier");
+        ImGui.SetNextItemWidth(form.SliderW);
+        if (ImGui.SliderFloat("##ADS FOV / Zoom Multiplier", ref fovMult, 0.45f, 1.00f, " "))
             _draft = _draft with { Ads = ads with { FovMultiplier = MathF.Round(fovMult, 2) } };
+        form.DrawValuePill(imgui, string.Format(CultureInfo.InvariantCulture, "{0:F2}x", fovMult));
 
         float speed = ads.TransitionSpeed;
-        ImGui.SetNextItemWidth(ctrlW);
-        if (ImGui.SliderFloat("Transition Speed", ref speed, 4f, 36f, "%.0f"))
+        form.DrawRowLabel("Transition Speed");
+        ImGui.SetNextItemWidth(form.SliderW);
+        if (ImGui.SliderFloat("##Transition Speed", ref speed, 4f, 36f, " "))
             _draft = _draft with { Ads = ads with { TransitionSpeed = MathF.Round(speed) } };
+        form.DrawValuePill(imgui, string.Format(CultureInfo.InvariantCulture, "{0:F0}", MathF.Round(speed)));
 
         float baseFov = _draft.Fov;
-        ImGui.SetNextItemWidth(ctrlW);
-        if (ImGui.SliderFloat("Base Hipfire FOV (deg)", ref baseFov, 70f, 120f, "%.0f°"))
+        form.DrawRowLabel("Base Hipfire FOV (deg)");
+        ImGui.SetNextItemWidth(form.SliderW);
+        if (ImGui.SliderFloat("##Base Hipfire FOV (deg)", ref baseFov, 70f, 120f, " "))
             _draft = _draft with { Fov = MathF.Round(baseFov) };
+        form.DrawValuePill(imgui, string.Format(CultureInfo.InvariantCulture, "{0:F0}°", MathF.Round(baseFov)));
 
-        ImGui.Spacing();
+        ImGui.Dummy(new Vector2(0, 6f));
         float zoomedFov = Math.Clamp(_draft.Fov * _draft.Ads.FovMultiplier, 30f, 125f);
         double adsCm360 = MouseSensitivityConverter.ComputeCmPer360(_draft.Sensitivity * _draft.Ads.SensitivityMultiplier, _draft.Dpi);
+        ImGui.SetCursorPosX(form.StartX);
         ImGui.PushFont(imgui.MonoFont);
-        ImGui.TextColored(softAccent, $"Effective ADS FOV: {zoomedFov:F1}°   ·   ADS cm/360°: {adsCm360:F2} cm");
+        ThemePalette.TextWrappedColored(
+            softAccent,
+            string.Format(CultureInfo.InvariantCulture, "Effective ADS FOV: {0:F1}° · ADS cm/360°: {1:F2} cm", zoomedFov, adsCm360),
+            form.StartX + form.PanelInnerW);
         ImGui.PopFont();
 
-        ImGui.Spacing();
-        if (ThemePalette.SecondaryButton("Reset ADS to Defaults", new Vector2(190f, 32f)))
+        ImGui.Dummy(new Vector2(0, 6f));
+        ImGui.SetCursorPosX(form.StartX);
+        if (ThemePalette.SecondaryButton("Reset ADS to Defaults", new Vector2(196f, 34f)))
         {
             _draft = _draft with { Ads = new AdsSettings() };
         }
     }
 
-    private void RenderSystemTraySection(float ctrlW, Vector4 softAccent)
+    private void RenderSystemTraySection(FormGrid form, Vector4 softAccent)
     {
         var tray = _draft.SystemTray;
 
@@ -449,27 +574,32 @@ public sealed class SettingsView
         if (ImGui.Checkbox("Start Minimized to System Tray", ref startMin))
             _draft = _draft with { SystemTray = tray with { StartMinimizedToTray = startMin } };
 
-        ImGui.Spacing();
+        ImGui.Dummy(new Vector2(0, 4f));
         int closeIdx = (int)tray.CloseBehavior;
-        ImGui.SetNextItemWidth(ctrlW);
-        if (ImGui.Combo("Close Button Behavior (X)", ref closeIdx, CloseBehaviorLabels, CloseBehaviorLabels.Length))
+        form.DrawRowLabel("Close Button Behavior (X)");
+        ImGui.SetNextItemWidth(form.CtrlW);
+        if (ImGui.Combo("##Close Button Behavior (X)", ref closeIdx, CloseBehaviorLabels, CloseBehaviorLabels.Length))
             _draft = _draft with { SystemTray = tray with { CloseBehavior = (CloseButtonBehavior)closeIdx } };
 
-        ImGui.Spacing();
+        ImGui.Dummy(new Vector2(0, 6f));
+        float boxW = MathF.Min(680f, form.PanelInnerW);
+        float boxH = boxW < 520f ? 136f : 118f;
         ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgNested);
-        if (ImGui.BeginChild("tray_info_box", new Vector2(MathF.Min(560f, ctrlW * 1.45f), 112f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+        if (ImGui.BeginChild("tray_info_box", new Vector2(boxW, boxH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
         {
-            ImGui.TextColored(softAccent, "Tray Integration Behavior");
-            ImGui.PushTextWrapPos(520f);
-            ImGui.TextColored(ThemePalette.TextSecondary,
-                "Left-clicking the ORBAIM tray icon restores your previous window size and position cleanly. Right-clicking opens quick actions for Open ORBAIM, Show/Hide Window, Crosshair Overlay toggle, Settings, and Exit.");
-            ImGui.PopTextWrapPos();
+            ThemePalette.TextColored(softAccent, "Tray Integration Behavior");
+            ImGui.Dummy(new Vector2(0, 2f));
+            ThemePalette.TextWrappedColored(
+                ThemePalette.TextSecondary,
+                "Left-clicking the ORBAIM tray icon restores your previous window size and position cleanly. Right-clicking opens quick actions for Open ORBAIM, Show/Hide Window, Crosshair Overlay toggle, Settings, and Exit.",
+                ImGui.GetCursorPosX() + boxW - 32f);
         }
         ImGui.EndChild();
         ImGui.PopStyleColor();
 
-        ImGui.Spacing();
-        if (ThemePalette.SecondaryButton("Reset System Tray Defaults", new Vector2(215f, 32f)))
+        ImGui.Dummy(new Vector2(0, 6f));
+        ImGui.SetCursorPosX(form.StartX);
+        if (ThemePalette.SecondaryButton("Reset System Tray Defaults", new Vector2(220f, 34f)))
         {
             _draft = _draft with { SystemTray = new SystemTraySettings() };
         }
@@ -478,7 +608,7 @@ public sealed class SettingsView
     private void RenderCrosshairSection(
         ImGuiController imgui,
         float deltaSeconds,
-        float contentW,
+        float panelInnerW,
         Action<CrosshairSettings>? onLiveCrosshairChanged,
         IReadOnlyList<CrosshairPreset>? presets,
         Action<CrosshairPreset>? onSavePreset,
@@ -486,18 +616,18 @@ public sealed class SettingsView
     {
         if (onOpenOverlayTab is not null)
         {
-            if (ThemePalette.SecondaryButton("Open External Crosshair Overlay Manager >", new Vector2(310f, 30f)))
+            if (ThemePalette.SecondaryButton("Open External Crosshair Overlay Manager >", new Vector2(MathF.Min(316f, panelInnerW), 32f)))
                 onOpenOverlayTab();
-            ImGui.Spacing();
+            ImGui.Dummy(new Vector2(0, 6f));
         }
 
-        float innerW = MathF.Max(280f, MathF.Min(720f, contentW - 44f));
+        float studioW = MathF.Min(720f, panelInnerW);
         var updatedCh = _studioPanel.Render(
             imgui,
             _draft.AccentPreset,
             _draft.Crosshair,
             deltaSeconds,
-            innerW,
+            studioW,
             presets,
             onSavePreset,
             showHitmarkerOption: true);
@@ -509,66 +639,93 @@ public sealed class SettingsView
         }
     }
 
-    private void RenderPerformanceSection(float ctrlW, Vector4 softAccent)
+    private void RenderPerformanceSection(FormGrid form, Vector4 softAccent)
     {
         int fpsIdx = Math.Max(0, Array.IndexOf(FpsValues, _draft.FpsLimit));
-        ImGui.SetNextItemWidth(ctrlW);
-        if (ImGui.Combo("FPS Limit Target", ref fpsIdx, FpsLabels, FpsLabels.Length))
+        form.DrawRowLabel("FPS Limit Target");
+        ImGui.SetNextItemWidth(form.CtrlW);
+        if (ImGui.Combo("##FPS Limit Target", ref fpsIdx, FpsLabels, FpsLabels.Length))
             _draft = _draft with { FpsLimit = FpsValues[fpsIdx] };
 
         int qualIdx = Math.Max(0, Array.IndexOf(QualityLevels, _draft.GraphicsQuality));
-        ImGui.SetNextItemWidth(ctrlW);
-        if (ImGui.Combo("3D Arena Graphics Quality", ref qualIdx, QualityLevels, QualityLevels.Length))
+        form.DrawRowLabel("3D Arena Graphics Quality");
+        ImGui.SetNextItemWidth(form.CtrlW);
+        if (ImGui.Combo("##3D Arena Graphics Quality", ref qualIdx, QualityLevels, QualityLevels.Length))
             _draft = _draft with { GraphicsQuality = QualityLevels[qualIdx] };
 
+        ImGui.Dummy(new Vector2(0, 2f));
+        ImGui.SetCursorPosX(form.StartX);
         bool vsync = _draft.VSync;
         if (ImGui.Checkbox("Enable VSync (Synchronize to Monitor Refresh)", ref vsync))
             _draft = _draft with { VSync = vsync };
 
-        ImGui.Spacing();
-        ImGui.TextColored(softAccent, "Tray & Minimized Power Saving: OpenGL rendering pauses automatically when minimized or hidden to tray.");
+        ImGui.Dummy(new Vector2(0, 6f));
+        ImGui.SetCursorPosX(form.StartX);
+        ThemePalette.TextWrappedColored(
+            softAccent,
+            "Tray & Minimized Power Saving: OpenGL rendering pauses automatically when minimized or hidden to tray.",
+            form.StartX + form.PanelInnerW);
     }
 
-    private void RenderInputSection(ImGuiController imgui, float ctrlW, Vector4 softAccent)
+    private void RenderInputSection(ImGuiController imgui, FormGrid form, Vector4 softAccent)
     {
         float sens = (float)_draft.Sensitivity;
-        ImGui.SetNextItemWidth(ctrlW);
-        if (ImGui.SliderFloat("Base Hipfire Sensitivity", ref sens, 0.05f, 5.0f, "%.2f"))
+        form.DrawRowLabel("Base Hipfire Sensitivity");
+        ImGui.SetNextItemWidth(form.SliderW);
+        if (ImGui.SliderFloat("##Base Hipfire Sensitivity", ref sens, 0.05f, 5.0f, " "))
             _draft = _draft with { Sensitivity = Math.Round(sens, 3) };
+        form.DrawValuePill(imgui, string.Format(CultureInfo.InvariantCulture, "{0:F2}", sens));
 
         int dpi = _draft.Dpi;
-        ImGui.SetNextItemWidth(ctrlW);
-        if (ImGui.InputInt("Mouse DPI", ref dpi, 50, 200))
+        form.DrawRowLabel("Mouse DPI");
+        ImGui.SetNextItemWidth(form.CtrlW);
+        if (ImGui.InputInt("##Mouse DPI", ref dpi, 50, 200))
             _draft = _draft with { Dpi = Math.Clamp(dpi, 100, 16000) };
 
         float fov = _draft.Fov;
-        ImGui.SetNextItemWidth(ctrlW);
-        if (ImGui.SliderFloat("Camera FOV (deg)", ref fov, 70f, 120f, "%.0f°"))
+        form.DrawRowLabel("Camera FOV (deg)");
+        ImGui.SetNextItemWidth(form.SliderW);
+        if (ImGui.SliderFloat("##Camera FOV (deg)", ref fov, 70f, 120f, " "))
             _draft = _draft with { Fov = MathF.Round(fov) };
+        form.DrawValuePill(imgui, string.Format(CultureInfo.InvariantCulture, "{0:F0}°", MathF.Round(fov)));
 
-        ImGui.Spacing();
+        ImGui.Dummy(new Vector2(0, 6f));
         double cm360 = MouseSensitivityConverter.ComputeCmPer360(_draft.Sensitivity, _draft.Dpi);
+        ImGui.SetCursorPosX(form.StartX);
         ImGui.PushFont(imgui.MonoFont);
-        ImGui.TextColored(softAccent, $"Hipfire cm/360°: {cm360:F2} cm   ·   Yaw Scale: 0.022° per raw count");
+        ThemePalette.TextWrappedColored(
+            softAccent,
+            string.Format(CultureInfo.InvariantCulture, "Hipfire cm/360°: {0:F2} cm · Yaw Scale: 0.022° per raw count", cm360),
+            form.StartX + form.PanelInnerW);
         ImGui.PopFont();
-        ImGui.TextColored(ThemePalette.Emerald, "Windows Raw Input (WM_INPUT) is active during drills, bypassing OS pointer acceleration.");
+        ImGui.Dummy(new Vector2(0, 2f));
+        ImGui.SetCursorPosX(form.StartX);
+        ThemePalette.TextWrappedColored(
+            ThemePalette.Emerald,
+            "Windows Raw Input (WM_INPUT) is active during drills, bypassing OS pointer acceleration.",
+            form.StartX + form.PanelInnerW);
     }
 
-    private void RenderAudioSection(float ctrlW)
+    private void RenderAudioSection(ImGuiController imgui, FormGrid form)
     {
         float volPct = _draft.MasterVolume * 100f;
-        ImGui.SetNextItemWidth(ctrlW);
-        if (ImGui.SliderFloat("Master Volume", ref volPct, 0f, 100f, "%.0f%%"))
+        form.DrawRowLabel("Master Volume");
+        ImGui.SetNextItemWidth(form.SliderW);
+        if (ImGui.SliderFloat("##Master Volume", ref volPct, 0f, 100f, " "))
             _draft = _draft with { MasterVolume = Math.Clamp(volPct / 100f, 0f, 1f) };
+        form.DrawValuePill(imgui, string.Format(CultureInfo.InvariantCulture, "{0:F0}%", MathF.Round(volPct)));
 
-        ImGui.Spacing();
-        ImGui.TextColored(ThemePalette.TextSecondary,
-            "Synthesizes low-latency hit confirmation, target destruction chime, miss tick, and session completion cues via native Windows Audio.");
+        ImGui.Dummy(new Vector2(0, 6f));
+        ImGui.SetCursorPosX(form.StartX);
+        ThemePalette.TextWrappedColored(
+            ThemePalette.TextSecondary,
+            "Synthesizes low-latency hit confirmation, target destruction chime, miss tick, and session completion cues via native Windows Audio.",
+            form.StartX + form.PanelInnerW);
     }
 
     private void RenderUpdatesSection(
         ImGuiController imgui,
-        float contentW,
+        float panelInnerW,
         Vector4 softAccent,
         UpdaterStatusSnapshot? snap,
         Action? onCheckUpdates,
@@ -578,16 +735,18 @@ public sealed class SettingsView
         if (ImGui.Checkbox("Automatically check for updates on launch", ref autoCheck))
             _draft = _draft with { AutoCheckForUpdates = autoCheck };
 
-        ImGui.Spacing();
+        ImGui.Dummy(new Vector2(0, 6f));
 
-        float boxW = MathF.Min(640f, contentW - 40f);
+        float boxW = MathF.Min(680f, panelInnerW);
+        float cardH = boxW < 520f ? 228f : 208f;
         ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgNested);
-        if (ImGui.BeginChild("upd_status_card", new Vector2(boxW, 198f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+        if (ImGui.BeginChild("upd_status_card", new Vector2(boxW, cardH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
         {
+            float wrapRight = ImGui.GetCursorPosX() + boxW - 32f;
             string curVer = snap?.CurrentVersion ?? UpdateManifestLogic.GetAssemblySemver();
-            ImGui.TextColored(ThemePalette.TextMuted, "INSTALLED VERSION");
+            ThemePalette.TextColored(ThemePalette.TextMuted, "INSTALLED VERSION");
             ImGui.PushFont(imgui.DisplayFont);
-            ImGui.TextColored(softAccent, $"ORBAIM v{curVer}");
+            ThemePalette.TextColored(softAccent, $"ORBAIM v{curVer}");
             ImGui.PopFont();
 
             if (snap is not null)
@@ -599,30 +758,28 @@ public sealed class SettingsView
                     AutoUpdaterState.Error => ThemePalette.Rose,
                     _ => ThemePalette.TextSecondary
                 };
-                ImGui.PushTextWrapPos(boxW - 28f);
-                ImGui.TextColored(tone, snap.StatusMessage);
-                ImGui.PopTextWrapPos();
+                ThemePalette.TextWrappedColored(tone, snap.StatusMessage, wrapRight);
 
                 if (snap.State is AutoUpdaterState.Downloading or AutoUpdaterState.Verifying)
                 {
-                    ImGui.Spacing();
-                    ImGui.ProgressBar(snap.DownloadProgress, new Vector2(boxW - 36f, 20f));
+                    ImGui.Dummy(new Vector2(0, 4f));
+                    ImGui.ProgressBar(snap.DownloadProgress, new Vector2(boxW - 32f, 20f));
                 }
                 else if (!string.IsNullOrWhiteSpace(snap.ExpectedSha256))
                 {
                     ImGui.PushFont(imgui.MonoFont);
-                    ImGui.TextColored(ThemePalette.TextMuted, $"SHA-256: {snap.ExpectedSha256[..Math.Min(32, snap.ExpectedSha256.Length)]}...");
+                    ThemePalette.TextColored(ThemePalette.TextMuted, $"SHA-256: {snap.ExpectedSha256[..Math.Min(32, snap.ExpectedSha256.Length)]}...");
                     ImGui.PopFont();
                 }
 
-                ImGui.SetCursorPosY(148f);
+                ImGui.Dummy(new Vector2(0, 8f));
                 bool busy = snap.State is AutoUpdaterState.Checking or AutoUpdaterState.Downloading or AutoUpdaterState.Verifying;
                 if (ThemePalette.SecondaryButton(busy ? "Checking..." : "Check for Updates", new Vector2(180f, 34f)) && !busy)
                     onCheckUpdates?.Invoke();
 
                 if (snap.UpdateAvailable)
                 {
-                    ImGui.SameLine();
+                    ImGui.SameLine(0f, 8f);
                     if (ThemePalette.PrimaryButton($"Download & Install {snap.LatestTag}", _draft.AccentPreset, new Vector2(246f, 34f)) && !busy)
                         onDownloadInstallUpdate?.Invoke();
                 }
@@ -631,10 +788,10 @@ public sealed class SettingsView
         ImGui.EndChild();
         ImGui.PopStyleColor();
 
-        ImGui.Spacing();
-        ImGui.PushTextWrapPos(MathF.Min(640f, contentW - 40f));
-        ImGui.TextColored(ThemePalette.TextMuted,
-            "AutoUpdater resolves https://github.com/fanswarecommunity-jpg/ORBAIM/releases/latest directly, verifies SHA256SUMS.txt, and preserves %LOCALAPPDATA%\\ORBAIM\\orbaim.db.");
-        ImGui.PopTextWrapPos();
+        ImGui.Dummy(new Vector2(0, 6f));
+        ThemePalette.TextWrappedColored(
+            ThemePalette.TextMuted,
+            "AutoUpdater resolves https://github.com/fanswarecommunity-jpg/ORBAIM/releases/latest directly, verifies SHA256SUMS.txt, and preserves %LOCALAPPDATA%\\ORBAIM\\orbaim.db.",
+            ImGui.GetCursorPosX() + boxW);
     }
 }

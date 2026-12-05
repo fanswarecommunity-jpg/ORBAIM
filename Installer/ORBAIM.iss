@@ -3,7 +3,7 @@
 ; Preserves user data in %LOCALAPPDATA%\ORBAIM across upgrades and uninstallation.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.3"
+  #define MyAppVersion "1.0.4"
 #endif
 
 #ifndef SourceDir
@@ -81,6 +81,38 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 Filename: "{app}\{#MyAppExeName}"; Flags: nowait skipifnotsilent; Check: ShouldLaunchAfterSilent
 
 [Code]
+function GetUninstallString(): String;
+var
+  sUnInstPath: String;
+  sUnInstallString: String;
+begin
+  sUnInstPath := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F4B9A2C-3E14-4C91-9A72-6D4E5F8A1201}_is1';
+  sUnInstallString := '';
+
+  if not RegQueryStringValue(HKCU, sUnInstPath, 'UninstallString', sUnInstallString) then
+    RegQueryStringValue(HKLM, sUnInstPath, 'UninstallString', sUnInstallString);
+
+  Result := sUnInstallString;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  sUnInstallString: String;
+  iResultCode: Integer;
+begin
+  Result := '';
+  sUnInstallString := GetUninstallString();
+  if sUnInstallString <> '' then
+  begin
+    sUnInstallString := RemoveQuotes(sUnInstallString);
+    if FileExists(sUnInstallString) then
+    begin
+      if Exec(sUnInstallString, '/VERYSILENT /NORESTART /SUPPRESSMSGBOXES', '', SW_HIDE, ewWaitUntilTerminated, iResultCode) then
+        Sleep(800);
+    end;
+  end;
+end;
+
 function InitializeSetup(): Boolean;
 begin
   Result := True;

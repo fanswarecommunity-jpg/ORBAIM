@@ -118,19 +118,21 @@ public sealed class ConfigurationLabView
         float availW = ImGui.GetContentRegionAvail().X;
 
         // Header + Read-Only Security Notice
-        ImGui.BeginGroup();
-        ImGui.PushFont(imgui.HeadingFont);
-        ImGui.TextUnformatted("Configuration Lab");
-        ImGui.PopFont();
-        DrawColoredText(ThemePalette.TextSecondary,
-            "Import, inspect, deobfuscate, explain, compare, and export game configurations safely.");
-        ImGui.EndGroup();
-
         const string badgeText = "Read-only analyzer · Never executes scripts or modifies game files";
-        float badgeW = ImGui.CalcTextSize(badgeText).X + 26f;
-        if (availW > badgeW + 320f)
+        float badgeW = ImGui.CalcTextSize(badgeText).X + 28f;
+        bool inlineBadge = availW >= badgeW + 420f;
+        float headerStartX = ImGui.GetCursorPosX();
+
+        ThemePalette.DrawPageHeader(
+            imgui,
+            "Configuration Lab",
+            "Import, inspect, deobfuscate, explain, compare, and export game configurations safely.",
+            rightReservedWidth: inlineBadge ? badgeW + 12f : 0f);
+
+        if (inlineBadge)
         {
-            ImGui.SameLine(availW - badgeW);
+            ImGui.SameLine(headerStartX + availW - badgeW);
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(14f, 8f));
             ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
             if (ImGui.BeginChild("cl_security_badge", new Vector2(badgeW, 34f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
             {
@@ -138,35 +140,55 @@ public sealed class ConfigurationLabView
             }
             ImGui.EndChild();
             ImGui.PopStyleColor();
+            ImGui.PopStyleVar();
+        }
+        else
+        {
+            ImGui.Dummy(new Vector2(0, 4f));
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(14f, 8f));
+            ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
+            if (ImGui.BeginChild("cl_security_badge", new Vector2(availW, 34f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+            {
+                ThemePalette.TextColored(ThemePalette.Emerald, ThemePalette.TrimToWidth(badgeText, MathF.Max(120f, availW - 28f)));
+            }
+            ImGui.EndChild();
+            ImGui.PopStyleColor();
+            ImGui.PopStyleVar();
         }
 
-        ImGui.Spacing();
+        ImGui.Dummy(new Vector2(0, ThemePalette.SpaceSm));
 
         // Sub-navigation Tabs
         RenderTabButton("Import & Decode", LabTab.Import, accentPreset);
-        ImGui.SameLine();
+        ImGui.SameLine(0f, 8f);
         RenderTabButton("Explorer", LabTab.Explorer, accentPreset);
-        ImGui.SameLine();
+        ImGui.SameLine(0f, 8f);
         RenderTabButton("Learning Mode", LabTab.Learning, accentPreset);
-        ImGui.SameLine();
+        ImGui.SameLine(0f, 8f);
         RenderTabButton("Comparison", LabTab.Compare, accentPreset);
-        ImGui.SameLine();
+        ImGui.SameLine(0f, 8f);
         RenderTabButton("Profiles & Export", LabTab.Export, accentPreset);
-        ImGui.SameLine();
+        ImGui.SameLine(0f, 8f);
         RenderTabButton("Game Adapters", LabTab.Adapters, accentPreset);
 
         if (!string.IsNullOrEmpty(_statusMessage))
         {
-            ImGui.Spacing();
+            ImGui.Dummy(new Vector2(0, ThemePalette.SpaceXs));
             ImGui.PushStyleColor(ImGuiCol.ChildBg, new Vector4(0.11f, 0.14f, 0.24f, 1f));
             ImGui.PushStyleColor(ImGuiCol.Border, ThemePalette.AccentPrimary(accentPreset));
-            if (ImGui.BeginChild("cl_status_bar", new Vector2(availW, 40f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+            if (ImGui.BeginChild("cl_status_bar", new Vector2(availW, 42f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
             {
-                DrawColoredText(ThemePalette.TextPrimary, _statusMessage);
+                const float expBtnW = 168f;
+                float msgMaxW = (_report is not null && _report.Fields.Count > 0 && _activeTab == LabTab.Import)
+                    ? MathF.Max(160f, availW - expBtnW - 44f)
+                    : MathF.Max(160f, availW - 32f);
+                ImGui.SetCursorPosY(11f);
+                ThemePalette.TextColored(ThemePalette.TextPrimary, ThemePalette.TrimToWidth(_statusMessage, msgMaxW));
                 if (_report is not null && _report.Fields.Count > 0 && _activeTab == LabTab.Import)
                 {
-                    ImGui.SameLine(MathF.Max(200f, availW - 185f));
-                    if (ThemePalette.PrimaryButton($"Open Explorer ({_report.Fields.Count})", accentPreset, new Vector2(168f, 24f)))
+                    ImGui.SameLine(16f + MathF.Max(200f, availW - 32f - expBtnW));
+                    ImGui.SetCursorPosY(8f);
+                    if (ThemePalette.PrimaryButton($"Open Explorer ({_report.Fields.Count})", accentPreset, new Vector2(expBtnW, 24f)))
                         _activeTab = LabTab.Explorer;
                 }
             }
@@ -174,7 +196,7 @@ public sealed class ConfigurationLabView
             ImGui.PopStyleColor(2);
         }
 
-        ImGui.Spacing();
+        ImGui.Dummy(new Vector2(0, ThemePalette.SpaceSm));
 
         switch (_activeTab)
         {
@@ -217,32 +239,38 @@ public sealed class ConfigurationLabView
 
     private void RenderImportTab(ImGuiController imgui, string accentPreset, Vector4 softAccent, IntPtr ownerHwnd, float availW)
     {
-        float leftW = (availW - 14f) * 0.5f;
-        float rightW = availW - leftW - 14f;
+        const float colsGap = 14f;
+        float leftW = MathF.Floor((availW - colsGap) * 0.5f);
+        float rightW = availW - colsGap - leftW;
         float panelH = MathF.Max(460f, ImGui.GetContentRegionAvail().Y);
 
-        // Left Column: Drop zone / Browse / Sample + Raw Preview
-        ImGui.BeginChild("cl_import_left", new Vector2(leftW, panelH), ImGuiChildFlags.None);
+        // Left Column: Drop zone / Browse / Sample + Raw Preview (guaranteed non-clipping footer button)
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
+        ImGui.BeginChild("cl_import_left", new Vector2(leftW, panelH), ImGuiChildFlags.None, ImGuiWindowFlags.NoScrollbar);
+        ImGui.PopStyleVar();
+
+        const float dropCardH = 160f;
+        const float cardGap = 12f;
+        float leftInnerW = leftW - 32f;
+
         ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
-        if (ImGui.BeginChild("cl_drop_card", new Vector2(leftW, 148f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+        if (ImGui.BeginChild("cl_drop_card", new Vector2(leftW, dropCardH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
         {
             ImGui.PushFont(imgui.HeadingFont);
             ImGui.TextUnformatted("Drag & Drop or Browse Configuration");
             ImGui.PopFont();
-            ImGui.PushTextWrapPos(leftW - 26f);
-            DrawColoredText(ThemePalette.TextSecondary,
+            ThemePalette.TextWrappedColored(ThemePalette.TextSecondary,
                 "Drop any .txt, .json, .cfg, or unknown export onto the ORBAIM window, or open a file via Windows Explorer. Original bytes are preserved untouched.");
-            ImGui.PopTextWrapPos();
-            ImGui.Dummy(new Vector2(0, 6f));
 
-            if (ImGui.Button("Browse File...", new Vector2(145f, 34f)))
+            ImGui.SetCursorPos(new Vector2(16f, dropCardH - 50f));
+            if (ThemePalette.SecondaryButton("Browse File...", new Vector2(145f, 34f)))
             {
                 string? chosen = NativeFileDialogs.ShowOpenDialog(ownerHwnd, "Import Configuration File (Read-Only)");
                 if (!string.IsNullOrWhiteSpace(chosen))
                     StageFileFromPath(chosen, switchToLab: false);
             }
-            ImGui.SameLine();
-            if (ThemePalette.PrimaryButton("Load Roblox Rivals Sample", accentPreset, new Vector2(215f, 34f)))
+            ImGui.SameLine(0f, 8f);
+            if (ThemePalette.PrimaryButton("Load Roblox Rivals Sample", accentPreset, new Vector2(MathF.Min(220f, leftInnerW - 153f), 34f)))
             {
                 LoadRobloxSample();
             }
@@ -250,23 +278,26 @@ public sealed class ConfigurationLabView
         ImGui.EndChild();
         ImGui.PopStyleColor();
 
-        ImGui.Spacing();
+        ImGui.SetCursorPosY(dropCardH + cardGap);
 
-        float rawCardH = MathF.Max(290f, panelH - 160f);
+        float rawCardH = MathF.Max(288f, panelH - dropCardH - cardGap);
         ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
-        if (ImGui.BeginChild("cl_raw_card", new Vector2(leftW, rawCardH), ImGuiChildFlags.Border))
+        if (ImGui.BeginChild("cl_raw_card", new Vector2(leftW, rawCardH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
         {
             string title = string.IsNullOrEmpty(_stagedFileName)
                 ? "Original Raw Content Preview"
                 : $"Original Raw Content Preview ({_stagedFileName})";
-            ImGui.TextUnformatted(title);
             string charLabel = $"{_stagedRawText.Length:N0} chars";
-            ImGui.SameLine(MathF.Max(200f, leftW - ImGui.CalcTextSize(charLabel).X - 24f));
+            float charW = ImGui.CalcTextSize(charLabel).X;
+
+            ThemePalette.TextColored(ThemePalette.TextPrimary, ThemePalette.TrimToWidth(title, MathF.Max(140f, leftInnerW - charW - 12f)));
+            ImGui.SameLine(16f + MathF.Max(150f, leftInnerW - charW));
             DrawColoredText(ThemePalette.TextSecondary, charLabel);
 
+            ImGui.Dummy(new Vector2(0, 2f));
+            float boxH = MathF.Max(120f, rawCardH - 114f);
             ImGui.PushFont(imgui.MonoFont);
-            float boxH = MathF.Max(150f, rawCardH - 110f);
-            if (ImGui.InputTextMultiline("##raw_preview_edit", ref _stagedRawText, 262144u, new Vector2(leftW - 34f, boxH)))
+            if (ImGui.InputTextMultiline("##raw_preview_edit", ref _stagedRawText, 262144u, new Vector2(leftInnerW, boxH)))
             {
                 _stagedBytes = null;
                 if (string.IsNullOrWhiteSpace(_stagedFileName))
@@ -274,10 +305,10 @@ public sealed class ConfigurationLabView
             }
             ImGui.PopFont();
 
-            ImGui.Spacing();
+            ImGui.SetCursorPos(new Vector2(16f, rawCardH - 54f));
             bool hasInput = !string.IsNullOrWhiteSpace(_stagedRawText);
             if (!hasInput) ImGui.BeginDisabled();
-            if (ThemePalette.PrimaryButton("Decode & Analyze Configuration", accentPreset, new Vector2(leftW - 34f, 38f)))
+            if (ThemePalette.PrimaryButton("Decode & Analyze Configuration", accentPreset, new Vector2(leftInnerW, 38f)))
             {
                 ProcessStagedInput();
             }
@@ -287,60 +318,79 @@ public sealed class ConfigurationLabView
         ImGui.PopStyleColor();
         ImGui.EndChild();
 
-        ImGui.SameLine();
+        ImGui.SameLine(0f, colsGap);
 
         // Right Column: Decoder Pipeline Diagnostics
         ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
         if (ImGui.BeginChild("cl_diag_card", new Vector2(rightW, panelH), ImGuiChildFlags.Border))
         {
+            float diagInnerW = MathF.Max(260f, rightW - 44f);
             ImGui.PushFont(imgui.HeadingFont);
             ImGui.TextUnformatted("Decoder Pipeline Diagnostics");
             ImGui.PopFont();
             ImGui.Separator();
-            ImGui.Spacing();
+            ImGui.Dummy(new Vector2(0, 6f));
 
             if (_report is null)
             {
-                ImGui.Dummy(new Vector2(0, 48f));
-                ImGui.TextUnformatted("No configuration analyzed yet");
-                ImGui.PushTextWrapPos(rightW - 28f);
-                DrawColoredText(ThemePalette.TextSecondary,
-                    "Stage a local file or click Load Roblox Rivals Sample, inspect the raw preview, then run Decode & Analyze Configuration.");
-                ImGui.PopTextWrapPos();
+                float emptyH = MathF.Max(220f, panelH - 84f);
+                ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgNested);
+                if (ImGui.BeginChild("cl_diag_empty", new Vector2(diagInnerW, emptyH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+                {
+                    var dl = ImGui.GetWindowDrawList();
+                    var ep0 = ImGui.GetWindowPos();
+                    ThemePalette.DrawTopAccentStripe(dl, ep0, diagInnerW, softAccent, 1.5f);
+
+                    float blockW = MathF.Min(420f, MathF.Max(200f, diagInnerW - 48f));
+                    ImGui.SetCursorPos(new Vector2((diagInnerW - blockW) * 0.5f, MathF.Max(32f, (emptyH - 96f) * 0.5f)));
+                    ImGui.BeginGroup();
+                    ImGui.PushFont(imgui.HeadingFont);
+                    ThemePalette.TextColored(ThemePalette.TextPrimary, "No configuration analyzed yet");
+                    ImGui.PopFont();
+                    ImGui.Dummy(new Vector2(0, 6f));
+                    ThemePalette.TextWrappedColored(
+                        ThemePalette.TextSecondary,
+                        "Stage a local file or click Load Roblox Rivals Sample, inspect the raw preview, then run Decode & Analyze Configuration.",
+                        ImGui.GetCursorPosX() + blockW);
+                    ImGui.EndGroup();
+                }
+                ImGui.EndChild();
+                ImGui.PopStyleColor();
             }
             else
             {
-                float tileW = (rightW - 44f) * 0.5f;
+                const float tileGap = 10f;
+                float tileW = MathF.Floor((diagInnerW - tileGap) * 0.5f);
+                float tileRightW = diagInnerW - tileW - tileGap;
+
                 ThemePalette.DrawStatCard("diag_enc", "Detected Encoding", _report.Imported.DetectedEncoding,
-                    $"{_report.Imported.ByteLength:N0} bytes", ThemePalette.TextPrimary, imgui, tileW, 102f);
-                ImGui.SameLine();
+                    $"{_report.Imported.ByteLength:N0} bytes", ThemePalette.TextPrimary, imgui, tileW, 108f);
+                ImGui.SameLine(0f, tileGap);
                 ThemePalette.DrawStatCard("diag_fmt", "Detected Format", _report.Detection.FormatKind.ToString(),
-                    $"Confidence {_report.Detection.Confidence:P0}", softAccent, imgui, tileW, 102f);
+                    $"Confidence {_report.Detection.Confidence:P0}", softAccent, imgui, tileRightW, 108f);
 
                 string shortHash = _report.Imported.Sha256Hash.Length > 18
                     ? _report.Imported.Sha256Hash[..18] + "..."
                     : _report.Imported.Sha256Hash;
                 ThemePalette.DrawStatCard("diag_sha", "SHA-256 Digest", shortHash,
-                    "Unmodified source hash", ThemePalette.TextSecondary, imgui, tileW, 102f);
-                ImGui.SameLine();
+                    "Unmodified source hash", ThemePalette.TextSecondary, imgui, tileW, 108f);
+                ImGui.SameLine(0f, tileGap);
                 ThemePalette.DrawStatCard("diag_cnt", "Extracted Fields", $"{_report.Fields.Count:N0}",
-                    _report.Parse.StructureType, ThemePalette.TextPrimary, imgui, tileW, 102f);
+                    _report.Parse.StructureType, ThemePalette.TextPrimary, imgui, tileRightW, 108f);
 
-                ImGui.Spacing();
+                ImGui.Dummy(new Vector2(0, 6f));
 
                 if (_report.Decode.IsEncryptedOrUnsupported || !_report.Decode.Success || !_report.Parse.Success)
                 {
                     ImGui.PushStyleColor(ImGuiCol.ChildBg, new Vector4(0.22f, 0.16f, 0.08f, 0.9f));
                     ImGui.PushStyleColor(ImGuiCol.Border, ThemePalette.Amber);
-                    if (ImGui.BeginChild("cl_diag_warn", new Vector2(rightW - 34f, 120f), ImGuiChildFlags.Border))
+                    if (ImGui.BeginChild("cl_diag_warn", new Vector2(diagInnerW, 120f), ImGuiChildFlags.Border))
                     {
                         DrawColoredText(ThemePalette.Amber, "Decoding Incomplete or Unsupported Format");
-                        ImGui.PushTextWrapPos(rightW - 56f);
-                        DrawColoredText(ThemePalette.TextPrimary, _report.Decode.Explanation);
+                        ThemePalette.TextWrappedColored(ThemePalette.TextPrimary, _report.Decode.Explanation);
                         string? detail = _report.Decode.ErrorMessage ?? _report.Parse.ErrorMessage;
                         if (!string.IsNullOrWhiteSpace(detail))
-                            DrawColoredText(ThemePalette.Amber, $"Detail: {detail}");
-                        ImGui.PopTextWrapPos();
+                            ThemePalette.TextWrappedColored(ThemePalette.Amber, $"Detail: {detail}");
                     }
                     ImGui.EndChild();
                     ImGui.PopStyleColor(2);
@@ -349,38 +399,38 @@ public sealed class ConfigurationLabView
                 {
                     ImGui.PushStyleColor(ImGuiCol.ChildBg, new Vector4(0.06f, 0.18f, 0.14f, 0.85f));
                     ImGui.PushStyleColor(ImGuiCol.Border, ThemePalette.Emerald);
-                    if (ImGui.BeginChild("cl_diag_ok", new Vector2(rightW - 34f, 108f), ImGuiChildFlags.Border))
+                    if (ImGui.BeginChild("cl_diag_ok", new Vector2(diagInnerW, 112f), ImGuiChildFlags.Border))
                     {
                         DrawColoredText(ThemePalette.Emerald, "Deobfuscation & Structural Parse Verified");
-                        ImGui.PushTextWrapPos(rightW - 56f);
-                        DrawColoredText(ThemePalette.TextSecondary, _report.Decode.Explanation);
-                        DrawColoredText(ThemePalette.TextPrimary, $"Pipeline: {string.Join(" -> ", _report.Decode.AppliedSteps)}");
-                        ImGui.PopTextWrapPos();
+                        ThemePalette.TextWrappedColored(ThemePalette.TextSecondary, _report.Decode.Explanation);
+                        ThemePalette.TextWrappedColored(ThemePalette.TextPrimary, $"Pipeline: {string.Join(" -> ", _report.Decode.AppliedSteps)}");
                     }
                     ImGui.EndChild();
                     ImGui.PopStyleColor(2);
 
-                    ImGui.Spacing();
+                    ImGui.Dummy(new Vector2(0, 6f));
 
                     int confirmed = _report.Fields.Count(f => f.Confidence == MeaningConfidence.Confirmed);
                     int inferred = _report.Fields.Count(f => f.Confidence == MeaningConfidence.Inferred);
                     int unknown = _report.Fields.Count(f => f.Confidence == MeaningConfidence.Unknown);
-                    float triW = (rightW - 54f) / 3f;
+                    const float triGap = 10f;
+                    float triW = MathF.Floor((diagInnerW - triGap * 2f) / 3f);
+                    float triLastW = diagInnerW - (triW + triGap) * 2f;
 
-                    ThemePalette.DrawStatCard("conf_ok", "Confirmed", $"{confirmed}", "Documented", ThemePalette.Emerald, imgui, triW, 96f);
-                    ImGui.SameLine();
-                    ThemePalette.DrawStatCard("conf_inf", "Inferred", $"{inferred}", "Pattern", ThemePalette.Sky, imgui, triW, 96f);
-                    ImGui.SameLine();
-                    ThemePalette.DrawStatCard("conf_unk", "Unknown", $"{unknown}", "Preserved", ThemePalette.Amber, imgui, triW, 96f);
+                    ThemePalette.DrawStatCard("conf_ok", "Confirmed", $"{confirmed}", "Documented", ThemePalette.Emerald, imgui, triW, 108f);
+                    ImGui.SameLine(0f, triGap);
+                    ThemePalette.DrawStatCard("conf_inf", "Inferred", $"{inferred}", "Pattern", ThemePalette.Sky, imgui, triW, 108f);
+                    ImGui.SameLine(0f, triGap);
+                    ThemePalette.DrawStatCard("conf_unk", "Unknown", $"{unknown}", "Preserved", ThemePalette.Amber, imgui, triLastW, 108f);
 
-                    ImGui.Spacing();
+                    ImGui.Dummy(new Vector2(0, 6f));
                     DrawColoredText(ThemePalette.TextSecondary, "Decoded Preview (First 600 chars)");
                     string preview = _report.Decode.DecodedText.Length > 600
                         ? _report.Decode.DecodedText[..600] + "\n..."
                         : _report.Decode.DecodedText;
                     ImGui.PushFont(imgui.MonoFont);
                     ImGui.InputTextMultiline("##decoded_preview_ro", ref preview, 1024u,
-                        new Vector2(rightW - 34f, MathF.Max(90f, ImGui.GetContentRegionAvail().Y - 6f)),
+                        new Vector2(diagInnerW, MathF.Max(100f, ImGui.GetContentRegionAvail().Y - 4f)),
                         ImGuiInputTextFlags.ReadOnly);
                     ImGui.PopFont();
                 }
@@ -408,13 +458,17 @@ public sealed class ConfigurationLabView
         ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
         if (ImGui.BeginChild("cl_exp_filter", new Vector2(availW, 56f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
         {
-            ImGui.SetNextItemWidth(MathF.Max(220f, availW - 430f));
+            const float catW = 176f;
+            const float confW = 176f;
+            float searchW = MathF.Max(180f, availW - 32f - catW - confW - 16f);
+            ImGui.SetCursorPosY(11f);
+            ImGui.SetNextItemWidth(searchW);
             ImGui.InputText("##exp_search", ref _searchQuery, 256u);
-            ImGui.SameLine();
-            ImGui.SetNextItemWidth(180f);
+            ImGui.SameLine(0f, 8f);
+            ImGui.SetNextItemWidth(catW);
             ImGui.Combo("##exp_cat", ref _categoryIdx, categories, categories.Length);
-            ImGui.SameLine();
-            ImGui.SetNextItemWidth(175f);
+            ImGui.SameLine(0f, 8f);
+            ImGui.SetNextItemWidth(confW);
             ImGui.Combo("##exp_conf", ref _confidenceIdx, confidences, confidences.Length);
         }
         ImGui.EndChild();
@@ -422,17 +476,17 @@ public sealed class ConfigurationLabView
 
         var filtered = GetFilteredFields(_report, categories[_categoryIdx], _confidenceIdx);
 
-        ImGui.Spacing();
+        ImGui.Dummy(new Vector2(0, ThemePalette.SpaceSm));
         float tableCardH = MathF.Max(340f, ImGui.GetContentRegionAvail().Y);
         ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
-        if (ImGui.BeginChild("cl_exp_table_card", new Vector2(availW, tableCardH), ImGuiChildFlags.Border))
+        if (ImGui.BeginChild("cl_exp_table_card", new Vector2(availW, tableCardH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
         {
             DrawColoredText(ThemePalette.TextSecondary,
                 $"Showing {filtered.Count} of {_report.Fields.Count} fields   ·   Adapter: {_report.AdapterName}");
-            ImGui.Spacing();
+            ImGui.Dummy(new Vector2(0, 4f));
 
-            const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.ScrollY;
-            if (ImGui.BeginTable("cl_exp_table", 7, flags, new Vector2(availW - 34f, tableCardH - 64f)))
+            const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.ScrollY;
+            if (ImGui.BeginTable("cl_exp_table", 7, flags, new Vector2(availW - 32f, tableCardH - 64f)))
             {
                 ImGui.TableSetupScrollFreeze(0, 1);
                 ImGui.TableSetupColumn("Key", ImGuiTableColumnFlags.WidthStretch, 1.9f);
@@ -507,23 +561,25 @@ public sealed class ConfigurationLabView
         var filtered = GetFilteredFields(_report, categories[_categoryIdx], _confidenceIdx);
         var active = _report.Fields.FirstOrDefault(f => f.Key == _selectedFieldKey) ?? _report.Fields[0];
 
-        float leftW = MathF.Max(290f, availW * 0.38f);
-        float rightW = availW - leftW - 14f;
-        float bodyH = MathF.Max(420f, ImGui.GetContentRegionAvail().Y);
+        const float colsGap = 14f;
+        float leftW = MathF.Max(280f, MathF.Floor((availW - colsGap) * 0.38f));
+        float rightW = MathF.Max(340f, availW - colsGap - leftW);
+        float bodyH = MathF.Max(440f, ImGui.GetContentRegionAvail().Y);
 
         // Left: Field Selector List
         ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
-        if (ImGui.BeginChild("cl_learn_list", new Vector2(leftW, bodyH), ImGuiChildFlags.Border))
+        if (ImGui.BeginChild("cl_learn_list", new Vector2(leftW, bodyH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
         {
-            ImGui.SetNextItemWidth(leftW - 34f);
+            float leftInnerW = leftW - 32f;
+            ImGui.SetNextItemWidth(leftInnerW);
             ImGui.InputText("##learn_search", ref _searchQuery, 256u);
             ImGui.Separator();
 
-            ImGui.BeginChild("cl_learn_items", new Vector2(leftW - 34f, bodyH - 72f), ImGuiChildFlags.None);
+            ImGui.BeginChild("cl_learn_items", new Vector2(leftInnerW, bodyH - 74f), ImGuiChildFlags.None);
             foreach (var f in filtered)
             {
                 bool isSel = f.Key == active.Key;
-                if (ImGui.Selectable($"{f.Key}##lf_{f.Index}", isSel, ImGuiSelectableFlags.None, new Vector2(leftW - 48f, 24f)))
+                if (ImGui.Selectable($"{f.Key}##lf_{f.Index}", isSel, ImGuiSelectableFlags.None, new Vector2(leftInnerW - 14f, 24f)))
                 {
                     _selectedFieldKey = f.Key;
                 }
@@ -533,53 +589,53 @@ public sealed class ConfigurationLabView
         ImGui.EndChild();
         ImGui.PopStyleColor();
 
-        ImGui.SameLine();
+        ImGui.SameLine(0f, colsGap);
 
         // Right: Learning Mode Explanation Panel
         ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
         if (ImGui.BeginChild("cl_learn_detail", new Vector2(rightW, bodyH), ImGuiChildFlags.Border))
         {
+            float rightInnerW = MathF.Max(260f, rightW - 44f);
             DrawColoredText(softAccent, $"Learning Mode · {active.Category}");
             ImGui.PushFont(imgui.DisplayFont);
-            ImGui.TextUnformatted(active.Key);
+            ImGui.TextUnformatted(ThemePalette.TrimToWidth(active.Key, rightInnerW));
             ImGui.PopFont();
             DrawColoredText(GetConfidenceColor(active.Confidence), $"{active.Confidence} Meaning");
             ImGui.Separator();
-            ImGui.Spacing();
+            ImGui.Dummy(new Vector2(0, 6f));
 
             ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgNested);
-            if (ImGui.BeginChild("cl_learn_desc", new Vector2(rightW - 36f, 112f), ImGuiChildFlags.Border))
+            if (ImGui.BeginChild("cl_learn_desc", new Vector2(rightInnerW, 114f), ImGuiChildFlags.Border))
             {
                 DrawColoredText(ThemePalette.TextSecondary, "What This Setting Controls");
-                ImGui.Spacing();
-                ImGui.PushTextWrapPos(rightW - 58f);
-                ImGui.TextUnformatted(active.Description);
-                ImGui.PopTextWrapPos();
+                ImGui.Dummy(new Vector2(0, 4f));
+                ThemePalette.TextWrappedColored(ThemePalette.TextPrimary, active.Description);
             }
             ImGui.EndChild();
             ImGui.PopStyleColor();
 
-            ImGui.Spacing();
+            ImGui.Dummy(new Vector2(0, 6f));
 
-            float cardW = (rightW - 46f) * 0.5f;
-            ThemePalette.DrawStatCard("ln_val", "Current Value", active.DisplayValue, active.InterpretedValue, softAccent, imgui, cardW, 104f);
-            ImGui.SameLine();
-            ThemePalette.DrawStatCard("ln_type", "Data Type", active.ValueType.ToString(), "Parsed structure", ThemePalette.TextPrimary, imgui, cardW, 104f);
+            const float cardGap = 10f;
+            float cardW = MathF.Floor((rightInnerW - cardGap) * 0.5f);
+            float cardRightW = rightInnerW - cardW - cardGap;
+
+            ThemePalette.DrawStatCard("ln_val", "Current Value", active.DisplayValue, active.InterpretedValue, softAccent, imgui, cardW, 108f);
+            ImGui.SameLine(0f, cardGap);
+            ThemePalette.DrawStatCard("ln_type", "Data Type", active.ValueType.ToString(), "Parsed structure", ThemePalette.TextPrimary, imgui, cardRightW, 108f);
 
             string stateLabel = active.IsEnabledState is null
                 ? (active.IsNullLike ? "Unbound" : "Value")
                 : (active.IsEnabledState.Value ? "Enabled" : "Disabled");
-            ThemePalette.DrawStatCard("ln_state", "State", stateLabel, "Interpreted toggle", ThemePalette.TextPrimary, imgui, cardW, 104f);
-            ImGui.SameLine();
-            ThemePalette.DrawStatCard("ln_range", "Known Range", active.KnownRange ?? "Undocumented", "Safe bounds", ThemePalette.TextSecondary, imgui, cardW, 104f);
+            ThemePalette.DrawStatCard("ln_state", "State", stateLabel, "Interpreted toggle", ThemePalette.TextPrimary, imgui, cardW, 108f);
+            ImGui.SameLine(0f, cardGap);
+            ThemePalette.DrawStatCard("ln_range", "Known Range", active.KnownRange ?? "Undocumented", "Safe bounds", ThemePalette.TextSecondary, imgui, cardRightW, 108f);
 
-            ImGui.Spacing();
+            ImGui.Dummy(new Vector2(0, 6f));
             ImGui.Separator();
-            ImGui.Spacing();
-            ImGui.PushTextWrapPos(rightW - 36f);
-            DrawColoredText(ThemePalette.TextSecondary,
+            ImGui.Dummy(new Vector2(0, 6f));
+            ThemePalette.TextWrappedColored(ThemePalette.TextSecondary,
                 "ORBAIM clearly separates Confirmed documented fields, Inferred structured bindings, and Unknown keys without inventing unverified claims.");
-            ImGui.PopTextWrapPos();
         }
         ImGui.EndChild();
         ImGui.PopStyleColor();
@@ -593,45 +649,49 @@ public sealed class ConfigurationLabView
         IReadOnlyList<SavedProfileRecord> profiles,
         float availW)
     {
-        float leftW = (availW - 14f) * 0.42f;
-        float rightW = availW - leftW - 14f;
+        const float colsGap = 14f;
+        float leftW = MathF.Floor((availW - colsGap) * 0.42f);
+        float rightW = availW - colsGap - leftW;
+        const float topRowH = 212f;
 
         // Top Row: Baseline A + Target B
         ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
-        if (ImGui.BeginChild("cl_cmp_a", new Vector2(leftW, 198f), ImGuiChildFlags.Border))
+        if (ImGui.BeginChild("cl_cmp_a", new Vector2(leftW, topRowH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
         {
             ImGui.PushFont(imgui.HeadingFont);
             ImGui.TextUnformatted("Configuration A (Baseline)");
             ImGui.PopFont();
             ImGui.Separator();
-            ImGui.Spacing();
+            ImGui.Dummy(new Vector2(0, 4f));
 
             if (_report is not null && _report.Fields.Count > 0)
             {
                 DrawColoredText(softAccent, _report.Imported.FileName);
                 DrawColoredText(ThemePalette.TextSecondary, $"{_report.Fields.Count} parsed fields · {_report.AdapterName}");
-                ImGui.Spacing();
+                ImGui.SetCursorPos(new Vector2(16f, topRowH - 48f));
                 if (ThemePalette.PrimaryButton("Clone A (FOV/Sens Diff)", accentPreset, new Vector2(210f, 32f)))
                     CloneBaselineForCompare();
             }
             else
             {
-                DrawColoredText(ThemePalette.Amber, "Decode a file in Import & Decode first for Baseline A.");
+                ThemePalette.TextWrappedColored(ThemePalette.Amber, "Decode a file in Import & Decode first for Baseline A.");
             }
         }
         ImGui.EndChild();
         ImGui.PopStyleColor();
 
-        ImGui.SameLine();
+        ImGui.SameLine(0f, colsGap);
 
         ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
-        if (ImGui.BeginChild("cl_cmp_b", new Vector2(rightW, 198f), ImGuiChildFlags.Border))
+        if (ImGui.BeginChild("cl_cmp_b", new Vector2(rightW, topRowH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
         {
+            float rightInnerW = rightW - 32f;
             ImGui.PushFont(imgui.HeadingFont);
             ImGui.TextUnformatted("Configuration B (Comparison Target)");
             ImGui.PopFont();
-            ImGui.SameLine(MathF.Max(260f, rightW - 125f));
-            if (ImGui.Button("Browse B...", new Vector2(105f, 26f)))
+            const float browseBW = 108f;
+            ImGui.SameLine(16f + MathF.Max(220f, rightInnerW - browseBW));
+            if (ThemePalette.SecondaryButton("Browse B...", new Vector2(browseBW, 26f)))
             {
                 string? chosen = NativeFileDialogs.ShowOpenDialog(ownerHwnd, "Select Configuration B");
                 if (!string.IsNullOrWhiteSpace(chosen))
@@ -647,7 +707,7 @@ public sealed class ConfigurationLabView
             if (profiles.Count > 0)
             {
                 string[] profileNames = profiles.Select(p => $"{p.Name} ({p.FieldCount} fields)").ToArray();
-                ImGui.SetNextItemWidth(rightW - 36f);
+                ImGui.SetNextItemWidth(rightInnerW);
                 if (ImGui.Combo("##cmp_prof", ref _compareProfileComboIdx, profileNames, profileNames.Length) &&
                     _compareProfileComboIdx >= 0 && _compareProfileComboIdx < profiles.Count)
                 {
@@ -659,13 +719,15 @@ public sealed class ConfigurationLabView
                 }
             }
 
+            float textH = profiles.Count > 0 ? 74f : 104f;
             ImGui.PushFont(imgui.MonoFont);
-            ImGui.InputTextMultiline("##cmp_b_text", ref _compareRightText, 262144u, new Vector2(rightW - 36f, 68f));
+            ImGui.InputTextMultiline("##cmp_b_text", ref _compareRightText, 262144u, new Vector2(rightInnerW, textH));
             ImGui.PopFont();
 
             bool canCompare = !string.IsNullOrWhiteSpace(_compareRightText);
             if (!canCompare) ImGui.BeginDisabled();
-            if (ThemePalette.PrimaryButton("Run Comparison", accentPreset, new Vector2(165f, 28f)))
+            ImGui.SetCursorPos(new Vector2(16f, topRowH - 44f));
+            if (ThemePalette.PrimaryButton("Run Comparison", accentPreset, new Vector2(168f, 28f)))
             {
                 _compareRightReport = AnalyzeText(string.IsNullOrWhiteSpace(_compareRightName) ? "config_b.txt" : _compareRightName, _compareRightText);
                 RecomputeComparison();
@@ -675,31 +737,32 @@ public sealed class ConfigurationLabView
         ImGui.EndChild();
         ImGui.PopStyleColor();
 
-        ImGui.Spacing();
+        ImGui.Dummy(new Vector2(0, ThemePalette.SpaceSm));
 
         // Diff Table
         float diffH = MathF.Max(260f, ImGui.GetContentRegionAvail().Y);
         ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
-        if (ImGui.BeginChild("cl_cmp_results", new Vector2(availW, diffH), ImGuiChildFlags.Border))
+        if (ImGui.BeginChild("cl_cmp_results", new Vector2(availW, diffH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
         {
+            float innerTableW = availW - 32f;
             if (_comparisonReport is null)
             {
-                DrawColoredText(ThemePalette.TextSecondary,
+                ThemePalette.TextWrappedColored(ThemePalette.TextSecondary,
                     "Load Configuration A and run Comparison B (or click Clone A) to view added, removed, and modified fields.");
             }
             else
             {
                 ImGui.PushFont(imgui.MonoFont);
                 DrawColoredText(ThemePalette.Amber, $"Modified: {_comparisonReport.ModifiedCount}");
-                ImGui.SameLine(0, 18f);
+                ImGui.SameLine(0f, 18f);
                 DrawColoredText(ThemePalette.Emerald, $"Added: {_comparisonReport.AddedCount}");
-                ImGui.SameLine(0, 18f);
+                ImGui.SameLine(0f, 18f);
                 DrawColoredText(ThemePalette.Rose, $"Removed: {_comparisonReport.RemovedCount}");
-                ImGui.SameLine(0, 18f);
+                ImGui.SameLine(0f, 18f);
                 DrawColoredText(ThemePalette.TextSecondary, $"Identical: {_comparisonReport.IdenticalCount}   Unknown: {_comparisonReport.UnknownCount}");
                 ImGui.PopFont();
 
-                ImGui.SameLine(MathF.Max(520f, availW - 200f));
+                ImGui.SameLine(16f + MathF.Max(460f, innerTableW - 180f));
                 ImGui.Checkbox("Show Changes Only", ref _showDiffsOnly);
                 ImGui.Separator();
 
@@ -707,8 +770,8 @@ public sealed class ConfigurationLabView
                     .Where(d => !_showDiffsOnly || d.Status != DiffStatus.Identical)
                     .ToList();
 
-                const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.ScrollY;
-                if (ImGui.BeginTable("cl_cmp_table", 4, flags, new Vector2(availW - 34f, diffH - 64f)))
+                const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.ScrollY;
+                if (ImGui.BeginTable("cl_cmp_table", 4, flags, new Vector2(innerTableW, diffH - 68f)))
                 {
                     ImGui.TableSetupScrollFreeze(0, 1);
                     ImGui.TableSetupColumn("Key", ImGuiTableColumnFlags.WidthStretch, 1.8f);
@@ -763,32 +826,36 @@ public sealed class ConfigurationLabView
         Action onProfilesChanged,
         float availW)
     {
-        float leftW = MathF.Max(340f, availW * 0.44f);
-        float rightW = availW - leftW - 14f;
-        float bodyH = MathF.Max(420f, ImGui.GetContentRegionAvail().Y);
+        const float colsGap = 14f;
+        float leftW = MathF.Max(340f, MathF.Floor((availW - colsGap) * 0.44f));
+        float rightW = MathF.Max(340f, availW - colsGap - leftW);
+        float bodyH = MathF.Max(440f, ImGui.GetContentRegionAvail().Y);
 
         // Left: Export & Save Active Configuration
         ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
         if (ImGui.BeginChild("cl_exp_save", new Vector2(leftW, bodyH), ImGuiChildFlags.Border))
         {
+            float leftInnerW = leftW - 32f;
             ImGui.PushFont(imgui.HeadingFont);
             ImGui.TextUnformatted("Export & Save Active Configuration");
             ImGui.PopFont();
             ImGui.Separator();
-            ImGui.Spacing();
+            ImGui.Dummy(new Vector2(0, 6f));
 
             if (_report is null || !_report.Parse.Success)
             {
-                DrawColoredText(ThemePalette.TextSecondary,
+                ThemePalette.TextWrappedColored(ThemePalette.TextSecondary,
                     "Decode a valid configuration first to export lossless formats or save a profile.");
             }
             else
             {
                 DrawColoredText(ThemePalette.TextSecondary, "Local Profile Name");
-                ImGui.SetNextItemWidth(leftW - 165f);
+                const float saveProfBtnW = 118f;
+                float inputW = MathF.Max(140f, leftInnerW - saveProfBtnW - 8f);
+                ImGui.SetNextItemWidth(inputW);
                 ImGui.InputText("##prof_name", ref _profileNameInput, 128u);
-                ImGui.SameLine();
-                if (ThemePalette.PrimaryButton("Save Profile", accentPreset, new Vector2(118f, 30f)))
+                ImGui.SameLine(0f, 8f);
+                if (ThemePalette.PrimaryButton("Save Profile", accentPreset, new Vector2(saveProfBtnW, 30f)))
                 {
                     string clean = _profileNameInput.Trim();
                     if (!string.IsNullOrEmpty(clean))
@@ -805,14 +872,15 @@ public sealed class ConfigurationLabView
                     }
                 }
 
-                ImGui.Spacing();
+                ImGui.Dummy(new Vector2(0, 6f));
                 ImGui.Separator();
-                ImGui.Spacing();
+                ImGui.Dummy(new Vector2(0, 6f));
                 DrawColoredText(ThemePalette.TextSecondary, "Lossless Native Exports");
-                ImGui.Spacing();
+                ImGui.Dummy(new Vector2(0, 4f));
 
-                float btnW = (leftW - 44f) * 0.5f;
-                if (ImGui.Button("Original Unchanged", new Vector2(btnW, 38f)))
+                float btnW = MathF.Floor((leftInnerW - 8f) * 0.5f);
+                float btnRightW = leftInnerW - btnW - 8f;
+                if (ThemePalette.SecondaryButton("Original Unchanged", new Vector2(btnW, 38f)))
                 {
                     string defaultName = string.IsNullOrWhiteSpace(_report.Imported.FileName) ? "original_config.txt" : _report.Imported.FileName;
                     string? dest = NativeFileDialogs.ShowSaveDialog(ownerHwnd, "Export Original Unchanged Bytes", defaultName, "txt");
@@ -822,8 +890,8 @@ public sealed class ConfigurationLabView
                         _statusMessage = $"Exported untouched original bytes to {dest}.";
                     }
                 }
-                ImGui.SameLine();
-                if (ImGui.Button("Decoded JSON", new Vector2(btnW, 38f)))
+                ImGui.SameLine(0f, 8f);
+                if (ThemePalette.SecondaryButton("Decoded JSON", new Vector2(btnRightW, 38f)))
                 {
                     string? dest = NativeFileDialogs.ShowSaveDialog(ownerHwnd, "Export Decoded Tuple JSON", "decoded_tuples.json", "json",
                         "JSON Files (*.json)\0*.json\0All Files (*.*)\0*.*\0\0");
@@ -834,7 +902,7 @@ public sealed class ConfigurationLabView
                     }
                 }
 
-                if (ImGui.Button("Normalized JSON", new Vector2(btnW, 38f)))
+                if (ThemePalette.SecondaryButton("Normalized JSON", new Vector2(btnW, 38f)))
                 {
                     string? dest = NativeFileDialogs.ShowSaveDialog(ownerHwnd, "Export Normalized Config JSON", "normalized_config.json", "json",
                         "JSON Files (*.json)\0*.json\0All Files (*.*)\0*.*\0\0");
@@ -844,8 +912,8 @@ public sealed class ConfigurationLabView
                         _statusMessage = $"Exported Normalized JSON to {dest}.";
                     }
                 }
-                ImGui.SameLine();
-                if (ImGui.Button("Readable TXT Report", new Vector2(btnW, 38f)))
+                ImGui.SameLine(0f, 8f);
+                if (ThemePalette.SecondaryButton("Readable TXT Report", new Vector2(btnRightW, 38f)))
                 {
                     string? dest = NativeFileDialogs.ShowSaveDialog(ownerHwnd, "Export Readable TXT Report", "orbaim_config_report.txt", "txt",
                         "Text Files (*.txt)\0*.txt\0All Files (*.*)\0*.*\0\0");
@@ -861,17 +929,18 @@ public sealed class ConfigurationLabView
         ImGui.EndChild();
         ImGui.PopStyleColor();
 
-        ImGui.SameLine();
+        ImGui.SameLine(0f, colsGap);
 
         // Right: Saved Local Profiles (SQLite)
         ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
         if (ImGui.BeginChild("cl_saved_profiles", new Vector2(rightW, bodyH), ImGuiChildFlags.Border))
         {
+            float rightInnerW = MathF.Max(260f, rightW - 44f);
             ImGui.PushFont(imgui.HeadingFont);
             ImGui.TextUnformatted("Saved Local Profiles (SQLite)");
             ImGui.PopFont();
             ImGui.Separator();
-            ImGui.Spacing();
+            ImGui.Dummy(new Vector2(0, 6f));
 
             if (profiles.Count == 0)
             {
@@ -882,13 +951,15 @@ public sealed class ConfigurationLabView
                 foreach (var p in profiles)
                 {
                     ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgNested);
-                    if (ImGui.BeginChild($"cl_prof_{p.Id}", new Vector2(rightW - 36f, 68f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+                    if (ImGui.BeginChild($"cl_prof_{p.Id}", new Vector2(rightInnerW, 74f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
                     {
+                        float rowInnerW = rightInnerW - 28f;
                         if (_renamingId == p.Id)
                         {
-                            ImGui.SetNextItemWidth(rightW - 220f);
+                            float rnInputW = MathF.Max(120f, rowInnerW - 144f);
+                            ImGui.SetNextItemWidth(rnInputW);
                             ImGui.InputText($"##rn_{p.Id}", ref _renameDraft, 128u);
-                            ImGui.SameLine();
+                            ImGui.SameLine(0f, 6f);
                             if (ThemePalette.PrimaryButton($"Save##rns_{p.Id}", accentPreset, new Vector2(64f, 26f)))
                             {
                                 if (db.RenameConfigProfile(p.Id, _renameDraft))
@@ -898,33 +969,34 @@ public sealed class ConfigurationLabView
                                     onProfilesChanged();
                                 }
                             }
-                            ImGui.SameLine();
-                            if (ImGui.Button($"Cancel##rnc_{p.Id}", new Vector2(68f, 26f)))
+                            ImGui.SameLine(0f, 6f);
+                            if (ThemePalette.SecondaryButton($"Cancel##rnc_{p.Id}", new Vector2(68f, 26f)))
                                 _renamingId = null;
                         }
                         else
                         {
-                            ImGui.TextUnformatted(p.Name);
-                            ImGui.SameLine(MathF.Max(220f, rightW - 295f));
+                            const float actionsW = 58f + 6f + 68f + 6f + 46f + 6f + 46f;
+                            ThemePalette.TextColored(ThemePalette.TextPrimary, ThemePalette.TrimToWidth(p.Name, MathF.Max(100f, rowInnerW - actionsW - 10f)));
+                            ImGui.SameLine(14f + MathF.Max(120f, rowInnerW - actionsW));
                             if (ThemePalette.PrimaryButton($"Load##ld_{p.Id}", accentPreset, new Vector2(58f, 24f)))
                             {
                                 LoadSavedProfile(p);
                             }
-                            ImGui.SameLine();
-                            if (ImGui.Button($"Rename##rn_btn_{p.Id}", new Vector2(68f, 24f)))
+                            ImGui.SameLine(0f, 6f);
+                            if (ThemePalette.SecondaryButton($"Rename##rn_btn_{p.Id}", new Vector2(68f, 24f)))
                             {
                                 _renamingId = p.Id;
                                 _renameDraft = p.Name;
                             }
-                            ImGui.SameLine();
-                            if (ImGui.Button($"Dup##dp_{p.Id}", new Vector2(46f, 24f)))
+                            ImGui.SameLine(0f, 6f);
+                            if (ThemePalette.SecondaryButton($"Dup##dp_{p.Id}", new Vector2(46f, 24f)))
                             {
                                 db.DuplicateConfigProfile(p.Id);
                                 onProfilesChanged();
                             }
-                            ImGui.SameLine();
+                            ImGui.SameLine(0f, 6f);
                             ImGui.PushStyleColor(ImGuiCol.Text, ThemePalette.Rose);
-                            if (ImGui.Button($"Del##dl_{p.Id}", new Vector2(46f, 24f)))
+                            if (ThemePalette.SecondaryButton($"Del##dl_{p.Id}", new Vector2(46f, 24f)))
                             {
                                 db.DeleteConfigProfile(p.Id);
                                 onProfilesChanged();
@@ -948,23 +1020,25 @@ public sealed class ConfigurationLabView
 
     private void RenderAdaptersTab(ImGuiController imgui, float availW)
     {
-        float cardW = (availW - 24f) / 3f;
+        const float gap = 12f;
+        float cardW = MathF.Floor((availW - gap * 2f) / 3f);
+        float lastCardW = availW - (cardW + gap) * 2f;
         for (int i = 0; i < GameAdapters.Length; i++)
         {
             var a = GameAdapters[i];
-            if (i % 3 != 0) ImGui.SameLine();
+            int col = i % 3;
+            float thisCardW = col == 2 ? lastCardW : cardW;
+            if (col != 0) ImGui.SameLine(0f, gap);
 
             ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
-            if (ImGui.BeginChild($"cl_ad_{a.Id}", new Vector2(cardW, 134f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+            if (ImGui.BeginChild($"cl_ad_{a.Id}", new Vector2(thisCardW, 138f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
             {
                 ImGui.PushFont(imgui.HeadingFont);
-                ImGui.TextUnformatted(a.Name);
+                ImGui.TextUnformatted(ThemePalette.TrimToWidth(a.Name, thisCardW - 32f));
                 ImGui.PopFont();
                 DrawColoredText(a.Supported ? ThemePalette.Emerald : ThemePalette.TextSecondary, a.StatusLabel);
-                ImGui.Spacing();
-                ImGui.PushTextWrapPos(cardW - 24f);
-                DrawColoredText(ThemePalette.TextSecondary, a.FormatSummary);
-                ImGui.PopTextWrapPos();
+                ImGui.Dummy(new Vector2(0, 4f));
+                ThemePalette.TextWrappedColored(ThemePalette.TextSecondary, a.FormatSummary);
             }
             ImGui.EndChild();
             ImGui.PopStyleColor();
@@ -1162,15 +1236,23 @@ public sealed class ConfigurationLabView
         Action onCta,
         float availW)
     {
+        const float boxH = 220f;
         ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
-        if (ImGui.BeginChild("cl_empty_state", new Vector2(availW, 180f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+        if (ImGui.BeginChild("cl_empty_state", new Vector2(availW, boxH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
         {
-            ImGui.Dummy(new Vector2(0, 18f));
+            var dl = ImGui.GetWindowDrawList();
+            ThemePalette.DrawTopAccentStripe(dl, ImGui.GetWindowPos(), availW, ThemePalette.AccentSoft(accentPreset), 2f);
+
+            float contentW = MathF.Min(480f, MathF.Max(240f, availW - 64f));
+            ImGui.SetCursorPos(new Vector2((availW - contentW) * 0.5f, 44f));
+            ImGui.BeginGroup();
             ImGui.TextUnformatted(heading);
-            DrawColoredText(ThemePalette.TextSecondary, subtitle);
-            ImGui.Dummy(new Vector2(0, 10f));
+            ImGui.Dummy(new Vector2(0, 4f));
+            ThemePalette.TextWrappedColored(ThemePalette.TextSecondary, subtitle, ImGui.GetCursorPosX() + contentW);
+            ImGui.Dummy(new Vector2(0, 12f));
             if (ThemePalette.PrimaryButton(ctaLabel, accentPreset, new Vector2(210f, 34f)))
                 onCta();
+            ImGui.EndGroup();
         }
         ImGui.EndChild();
         ImGui.PopStyleColor();

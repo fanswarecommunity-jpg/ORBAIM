@@ -367,10 +367,12 @@ public sealed class OrbaimWindow : GameWindow
 
         if (shellOpen)
         {
-            const float sidebarW = 248f;
+            const float sidebarW = 260f;
+            const float topbarH = 58f;
             float contentW = MathF.Max(400f, viewW - sidebarW);
 
             // 1. Left Navigation Sidebar
+            ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, 0f);
             ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new NumVec2(16f, 16f));
             ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgSidebar);
             if (ImGui.BeginChild("##sidebar", new NumVec2(sidebarW, viewH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
@@ -384,72 +386,79 @@ public sealed class OrbaimWindow : GameWindow
                 ImGui.PushFont(_imgui!.DisplayFont);
                 ImGui.TextUnformatted("ORBAIM");
                 ImGui.PopFont();
-                ImGui.TextColored(ThemePalette.TextSecondary, "Esports Aim & Overlay");
+                ThemePalette.TextColored(ThemePalette.TextSecondary, "Esports Aim & Overlay");
                 ImGui.EndGroup();
 
                 ImGui.Dummy(new NumVec2(0, 8f));
                 ImGui.Separator();
                 ImGui.Spacing();
 
-                ImGui.TextColored(ThemePalette.TextMuted, "TRAINING");
+                ThemePalette.TextColored(ThemePalette.TextMuted, "TRAINING");
                 RenderSidebarButton("Home", NavSection.Home);
                 RenderSidebarButton("Play Arena", NavSection.Play);
                 RenderSidebarButton("Scenarios", NavSection.Training);
                 RenderSidebarButton("Ranked", NavSection.Ranked);
 
                 ImGui.Spacing();
-                ImGui.TextColored(ThemePalette.TextMuted, "TOOLS & ANALYTICS");
+                ThemePalette.TextColored(ThemePalette.TextMuted, "TOOLS & ANALYTICS");
                 RenderSidebarButton("Crosshair Overlay", NavSection.CrosshairOverlay);
                 RenderSidebarButton("Configuration Lab", NavSection.ConfigLab);
                 RenderSidebarButton("Statistics", NavSection.Statistics);
                 RenderSidebarButton("Leaderboards", NavSection.Leaderboards);
 
                 ImGui.Spacing();
-                ImGui.TextColored(ThemePalette.TextMuted, "SYSTEM");
+                ThemePalette.TextColored(ThemePalette.TextMuted, "SYSTEM");
                 RenderSidebarButton("Settings", NavSection.Settings);
 
                 // Bottom Active Profile Summary Card (with Ranked Standing + Overlay State)
-                float footerY = MathF.Max(ImGui.GetCursorPosY() + 14f, viewH - 148f);
+                const float footerH = 148f;
+                float footerW = sidebarW - 32f;
+                float footerY = MathF.Max(ImGui.GetCursorPosY() + 12f, viewH - (footerH + 16f));
                 ImGui.SetCursorPosY(footerY);
-                ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new NumVec2(14f, 11f));
+                ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, 8f);
+                ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new NumVec2(14f, 12f));
+                ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new NumVec2(8f, 4f));
                 ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgCard);
-                if (ImGui.BeginChild("##sidebar_status", new NumVec2(sidebarW - 32f, 128f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+                if (ImGui.BeginChild("##sidebar_status", new NumVec2(footerW, footerH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
                 {
                     var rankInfo = RankCalculator.ResolveRank(_rankedProfile.Elo, _rankedProfile.MatchesPlayed);
-                    ThemePalette.DrawTopAccentStripe(ImGui.GetWindowDrawList(), ImGui.GetWindowPos(), sidebarW - 32f,
+                    ThemePalette.DrawTopAccentStripe(ImGui.GetWindowDrawList(), ImGui.GetWindowPos(), footerW,
                         overlayActive ? ThemePalette.Emerald : rankInfo.PrimaryColor, 2f);
 
-                    ImGui.TextColored(ThemePalette.TextMuted, "RANKED & LOADOUT");
-                    ImGui.TextColored(rankInfo.AccentColor,
+                    float innerW = footerW - 28f;
+                    ThemePalette.TextColored(ThemePalette.TextMuted, "RANKED & LOADOUT");
+                    ThemePalette.TextWrappedColored(
+                        rankInfo.AccentColor,
                         _rankedProfile.MatchesPlayed > 0 ? $"{rankInfo.DisplayName} ({_rankedProfile.Elo:N0} ELO)" : "No Rank (Uncalibrated)");
-                    ImGui.TextUnformatted(_selectedScenario.Name);
-                    ImGui.PushFont(_imgui.MonoFont);
-                    ImGui.TextColored(ThemePalette.TextSecondary,
+                    ImGui.TextUnformatted(ThemePalette.TrimToWidth(_selectedScenario.Name, innerW));
+                    ThemePalette.TextColored(
+                        ThemePalette.TextSecondary,
                         string.Format(CultureInfo.InvariantCulture, "FOV {0:F0}° · Sens {1:F2}", _settings.Fov, _settings.Sensitivity));
-                    ImGui.TextColored(
+                    ThemePalette.TextWrappedColored(
                         overlayActive ? ThemePalette.Emerald : ThemePalette.TextMuted,
                         overlayActive ? "Overlay: Active · Tray Ready" : "Overlay: Off · Tray Ready");
-                    ImGui.PopFont();
                 }
                 ImGui.EndChild();
                 ImGui.PopStyleColor();
-                ImGui.PopStyleVar();
+                ImGui.PopStyleVar(3);
             }
             ImGui.EndChild();
             ImGui.PopStyleColor();
-            ImGui.PopStyleVar();
+            ImGui.PopStyleVar(2);
 
             ImGui.SameLine(sidebarW, 0f);
 
             // 2. Right Workspace Column (Top Bar + Active View)
             var updaterSnap = _autoUpdater.GetSnapshot();
+            ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new NumVec2(0f, 0f));
             ImGui.BeginGroup();
-            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new NumVec2(22f, 12f));
+            ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, 0f);
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new NumVec2(24f, 12f));
             ImGui.PushStyleColor(ImGuiCol.ChildBg, ThemePalette.BgSidebar);
-            if (ImGui.BeginChild("##topbar", new NumVec2(contentW, 58f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
+            if (ImGui.BeginChild("##topbar", new NumVec2(contentW, topbarH), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
             {
                 ImGui.SetCursorPosY(19f);
-                ImGui.TextColored(ThemePalette.TextMuted, "ORBAIM  /  ");
+                ThemePalette.TextColored(ThemePalette.TextMuted, "ORBAIM  /  ");
                 ImGui.SameLine(0, 0);
                 ImGui.TextUnformatted(GetNavTitle(_activeNav));
 
@@ -458,7 +467,10 @@ public sealed class OrbaimWindow : GameWindow
                 float updBtnW = updaterSnap.UpdateAvailable ? 132f : 0f;
                 float updGap = updaterSnap.UpdateAvailable ? 10f : 0f;
                 const float winCtrlsW = 34f * 3f + 12f;
-                float rightBlockX = MathF.Max(260f, contentW - playBtnW - updBtnW - updGap - winCtrlsW - 36f);
+                const float ctrlsGap = 14f;
+                const float rightMargin = 24f;
+                float totalRightW = updBtnW + updGap + playBtnW + ctrlsGap + winCtrlsW + rightMargin;
+                float rightBlockX = MathF.Max(260f, contentW - totalRightW);
 
                 ImGui.SameLine(rightBlockX);
                 if (updaterSnap.UpdateAvailable)
@@ -478,7 +490,7 @@ public sealed class OrbaimWindow : GameWindow
                     EnterPlayReady(_selectedScenario);
                 }
 
-                ImGui.SameLine(0, 14f);
+                ImGui.SameLine(0, ctrlsGap);
                 ImGui.SetCursorPosY(15f);
                 ThemePalette.DrawWindowControlButtons(
                     isMaximized: WindowState == WindowState.Maximized,
@@ -490,11 +502,12 @@ public sealed class OrbaimWindow : GameWindow
             }
             ImGui.EndChild();
             ImGui.PopStyleColor();
-            ImGui.PopStyleVar();
+            ImGui.PopStyleVar(2);
+            ImGui.PopStyleVar(); // restore ItemSpacing after topbar so page content keeps normal spacing
 
-            float bodyH = MathF.Max(200f, viewH - 58f);
-            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new NumVec2(24f, 20f));
-            if (ImGui.BeginChild("##main_content", new NumVec2(contentW, bodyH), ImGuiChildFlags.None))
+            float bodyH = MathF.Max(200f, viewH - topbarH);
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, ThemePalette.PagePadding);
+            if (ImGui.BeginChild("##main_content", new NumVec2(contentW, bodyH), ImGuiChildFlags.AlwaysUseWindowPadding))
             {
                 var onlineSnap = _onlineRank.GetSnapshot();
                 switch (_activeNav)
@@ -634,7 +647,7 @@ public sealed class OrbaimWindow : GameWindow
     private void RenderSidebarButton(string label, NavSection section)
     {
         bool active = _activeNav == section;
-        const float btnW = 216f;
+        const float btnW = 228f;
         const float btnH = 34f;
 
         var cursor = ImGui.GetCursorScreenPos();

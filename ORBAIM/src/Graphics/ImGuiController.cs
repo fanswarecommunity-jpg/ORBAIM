@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using ImGuiNET;
 using OpenTK.Graphics.OpenGL4;
 using OpenTK.Mathematics;
@@ -12,6 +13,29 @@ namespace ORBAIM.Graphics;
 
 public sealed class ImGuiController : IDisposable
 {
+    private static readonly ushort[] ExtendedUiGlyphRanges =
+    [
+        0x0020, 0x00FF, // Basic Latin + Latin-1 Supplement (°, ·, ×, ÷)
+        0x0100, 0x017F, // Latin Extended-A
+        0x2000, 0x206F, // General Punctuation (–, —, •, …)
+        0x2190, 0x21FF, // Arrows (← ↑ → ↓)
+        0x2500, 0x25FF, // Box Drawing & Geometric Shapes (▲ ▼ ◆ ●)
+        0x2700, 0x27BF, // Dingbats (✓ ✕)
+        0
+    ];
+
+    private static readonly ushort[] FallbackSymbolGlyphRanges =
+    [
+        0x2000, 0x206F,
+        0x2190, 0x21FF,
+        0x2500, 0x25FF,
+        0x2700, 0x27BF,
+        0
+    ];
+
+    private static readonly GCHandle PinnedUiRangesHandle = GCHandle.Alloc(ExtendedUiGlyphRanges, GCHandleType.Pinned);
+    private static readonly GCHandle PinnedSymbolRangesHandle = GCHandle.Alloc(FallbackSymbolGlyphRanges, GCHandleType.Pinned);
+
     private bool _frameBegun;
     private int _vertexArray;
     private int _vertexBuffer;
@@ -48,22 +72,26 @@ public sealed class ImGuiController : IDisposable
         LoadRankBadgeAtlasTexture();
     }
 
-    private void LoadFonts(ImGuiIOPtr io)
+    private unsafe void LoadFonts(ImGuiIOPtr io)
     {
         string winFonts = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
         string segoe = Path.Combine(winFonts, "segoeui.ttf");
         string segoeSemi = Path.Combine(winFonts, "seguisb.ttf");
+        string segoeSym = Path.Combine(winFonts, "seguisym.ttf");
         string consolas = Path.Combine(winFonts, "consola.ttf");
+        string arial = Path.Combine(winFonts, "arial.ttf");
 
-        if (File.Exists(segoe))
+        IntPtr uiRangesPtr = PinnedUiRangesHandle.AddrOfPinnedObject();
+        IntPtr symRangesPtr = PinnedSymbolRangesHandle.AddrOfPinnedObject();
+
+        string primaryUi = File.Exists(segoe) ? segoe : (File.Exists(arial) ? arial : string.Empty);
+        string headingUi = File.Exists(segoeSemi) ? segoeSemi : primaryUi;
+
+        if (!string.IsNullOrEmpty(primaryUi))
         {
-            BodyFont = io.Fonts.AddFontFromFileTTF(segoe, 16.5f);
-            HeadingFont = File.Exists(segoeSemi)
-                ? io.Fonts.AddFontFromFileTTF(segoeSemi, 21f)
-                : io.Fonts.AddFontFromFileTTF(segoe, 21f);
-            DisplayFont = File.Exists(segoeSemi)
-                ? io.Fonts.AddFontFromFileTTF(segoeSemi, 28f)
-                : io.Fonts.AddFontFromFileTTF(segoe, 28f);
+            BodyFont = LoadFontWithFallbacks(io, primaryUi, 16.5f, uiRangesPtr, symRangesPtr, segoeSym);
+            HeadingFont = LoadFontWithFallbacks(io, headingUi, 21f, uiRangesPtr, symRangesPtr, segoeSym, primaryUi);
+            DisplayFont = LoadFontWithFallbacks(io, headingUi, 28f, uiRangesPtr, symRangesPtr, segoeSym, primaryUi);
         }
         else
         {
@@ -73,10 +101,60 @@ public sealed class ImGuiController : IDisposable
         }
 
         MonoFont = File.Exists(consolas)
-            ? io.Fonts.AddFontFromFileTTF(consolas, 14.5f)
+            ? LoadFontWithFallbacks(io, consolas, 14.5f, uiRangesPtr, symRangesPtr, primaryUi, segoeSym)
             : BodyFont;
 
         RecreateFontDeviceTexture(io);
+    }
+
+    private static unsafe ImFontPtr LoadFontWithFallbacks(
+        ImGuiIOPtr io,
+        string primaryPath,
+        float sizePx,
+        IntPtr primaryRangesPtr,
+        IntPtr fallbackRangesPtr,
+        params string[] fallbackPaths)
+    {
+        var baseCfg = new ImFontConfigPtr(ImGuiNative.ImFontConfig_ImFontConfig());
+        ImFontPtr font;
+        try
+        {
+            baseCfg.MergeMode = false;
+            baseCfg.PixelSnapH = true;
+            baseCfg.OversampleH = 2;
+            baseCfg.OversampleV = 2;
+            font = io.Fonts.AddFontFromFileTTF(primaryPath, sizePx, baseCfg, primaryRangesPtr);
+        }
+        finally
+        {
+            ImGuiNative.ImFontConfig_destroy(baseCfg.NativePtr);
+        }
+
+        foreach (string fbPath in fallbackPaths)
+        {
+            if (string.IsNullOrEmpty(fbPath) ||
+                string.Equals(fbPath, primaryPath, StringComparison.OrdinalIgnoreCase) ||
+                !File.Exists(fbPath))
+            {
+                continue;
+            }
+
+            var mergeCfg = new ImFontConfigPtr(ImGuiNative.ImFontConfig_ImFontConfig());
+            try
+            {
+                mergeCfg.MergeMode = true;
+                mergeCfg.PixelSnapH = true;
+                mergeCfg.OversampleH = 2;
+                mergeCfg.OversampleV = 2;
+                io.Fonts.AddFontFromFileTTF(fbPath, sizePx, mergeCfg, fallbackRangesPtr);
+            }
+            finally
+            {
+                ImGuiNative.ImFontConfig_destroy(mergeCfg.NativePtr);
+            }
+        }
+
+        return font;
     }
 
     private void RecreateFontDeviceTexture(ImGuiIOPtr io)

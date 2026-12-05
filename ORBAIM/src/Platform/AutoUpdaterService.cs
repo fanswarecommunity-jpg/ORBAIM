@@ -58,7 +58,7 @@ public static partial class UpdateManifestLogic
         if (asmVer is not null)
             return $"{asmVer.Major}.{asmVer.Minor}.{Math.Max(0, asmVer.Build)}";
 
-        return "1.0.3";
+        return "1.0.4";
     }
 
     public static bool TryParseSemver(string? raw, out Version parsed)
