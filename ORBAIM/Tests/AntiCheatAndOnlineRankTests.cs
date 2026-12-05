@@ -269,10 +269,12 @@ public sealed class AntiCheatAndOnlineRankTests : IDisposable
     {
         Assert.Equal(5, ArenaMapCatalog.All.Count);
         var gridshot = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.Gridshot);
+        var flicking = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.Flicking);
         var sniper = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.SniperPractice);
 
         Assert.Equal(ArenaMapId.ObsidianGrid, ArenaMapCatalog.ResolveForScenario(gridshot, "Auto").Id);
-        Assert.Equal(ArenaMapId.HeliosOverpass, ArenaMapCatalog.ResolveForScenario(sniper, "Auto").Id);
+        Assert.Equal(ArenaMapId.HeliosOverpass, ArenaMapCatalog.ResolveForScenario(flicking, "Auto").Id);
+        Assert.Equal(ArenaMapId.CobaltBunker, ArenaMapCatalog.ResolveForScenario(sniper, "Auto").Id);
         Assert.Equal(ArenaMapId.MonolithCourtyard, ArenaMapCatalog.ResolveForScenario(gridshot, "MonolithCourtyard").Id);
     }
 }
