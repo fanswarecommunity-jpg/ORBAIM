@@ -255,7 +255,7 @@ public sealed class CrosshairOverlayView
             ImGui.Separator();
             ImGui.Dummy(new Vector2(0, 4f));
 
-            float labelW = MathF.Clamp(MathF.Floor(cardInnerW * 0.36f), 118f, 160f);
+            float labelW = Math.Clamp(MathF.Floor(cardInnerW * 0.36f), 118f, 160f);
             float ctrlX = cardPad + labelW + 10f;
             float ctrlW = MathF.Max(140f, cardInnerW - labelW - 10f);
 
@@ -742,7 +742,7 @@ public sealed class CrosshairOverlayView
             ImGui.Separator();
             ImGui.Dummy(new Vector2(0, 4f));
 
-            float labelW = MathF.Clamp(MathF.Floor(formInnerW * 0.34f), 108f, 140f);
+            float labelW = Math.Clamp(MathF.Floor(formInnerW * 0.34f), 108f, 140f);
             float ctrlX = cardPad + labelW + 10f;
             float ctrlW = MathF.Max(130f, formInnerW - labelW - 10f);
 

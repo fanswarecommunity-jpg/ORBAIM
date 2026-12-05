@@ -137,7 +137,7 @@ public sealed class CrosshairStudioPanel
         var dl = ImGui.GetWindowDrawList();
         float startX = ImGui.GetCursorPosX();
         float usableW = MathF.Max(260f, width);
-        float labelW = MathF.Clamp(MathF.Floor(usableW * 0.35f), 118f, 168f);
+        float labelW = Math.Clamp(MathF.Floor(usableW * 0.35f), 118f, 168f);
         const float colGap = 10f;
         const float valBoxW = 68f;
         const float valGap = 6f;
@@ -171,7 +171,7 @@ public sealed class CrosshairStudioPanel
         }
 
         // 1. Proportional Live Interactive Preview + Background Selector
-        float previewH = MathF.Clamp(MathF.Floor(usableW * 0.32f), 134f, 164f);
+        float previewH = Math.Clamp(MathF.Floor(usableW * 0.32f), 134f, 164f);
         DrawPreviewBox("studio_ch_preview", new Vector2(usableW, previewH), ch, PreviewBackgrounds[_previewBgIdx], _pulseTime);
         ImGui.Dummy(new Vector2(0, 4f));
 

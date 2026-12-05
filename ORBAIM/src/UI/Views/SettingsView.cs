@@ -70,7 +70,7 @@ public sealed class SettingsView
         {
             StartX = startX;
             PanelInnerW = MathF.Max(260f, panelInnerW);
-            LabelW = MathF.Clamp(MathF.Floor(PanelInnerW * 0.34f), 175f, 244f);
+            LabelW = Math.Clamp(MathF.Floor(PanelInnerW * 0.34f), 175f, 244f);
             const float formColGap = 12f;
             ValBoxW = 74f;
             ValGap = 8f;

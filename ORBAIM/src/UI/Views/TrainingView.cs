@@ -221,7 +221,7 @@ public sealed class TrainingView
             ImGui.Separator();
             ImGui.Dummy(new Vector2(0, 6f));
 
-            float labelW = MathF.Clamp(MathF.Floor(inspInnerW * 0.44f), 140f, 198f);
+            float labelW = Math.Clamp(MathF.Floor(inspInnerW * 0.44f), 140f, 198f);
             const float colGap = 10f;
             const float valBoxW = 68f;
             const float valGap = 6f;
