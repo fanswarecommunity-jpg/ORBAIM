@@ -172,8 +172,8 @@ public sealed class AntiCheatAndOnlineRankTests : IDisposable
             SelectedMapId = "CyberRange",
             Weapon = new WeaponViewmodelSettings
             {
-                Enabled = true,
-                WeaponKind = TrainingWeaponKind.SniperRifle,
+                ShowWeapon = true,
+                WeaponKind = TrainingWeaponKind.Sniper,
                 LeftHanded = true
             },
             OnlineRank = new OnlineRankSettings
@@ -186,8 +186,8 @@ public sealed class AntiCheatAndOnlineRankTests : IDisposable
         var loaded = repo.LoadSettings();
 
         Assert.Equal("CyberRange", loaded.SelectedMapId);
-        Assert.True(loaded.Weapon.Enabled);
-        Assert.Equal(TrainingWeaponKind.SniperRifle, loaded.Weapon.WeaponKind);
+        Assert.True(loaded.Weapon.ShowWeapon);
+        Assert.Equal(TrainingWeaponKind.Sniper, loaded.Weapon.WeaponKind);
         Assert.True(loaded.Weapon.LeftHanded);
         Assert.Equal("ValkyrieAim", loaded.OnlineRank.PlayerHandle);
         Assert.False(loaded.OnlineRank.AutoSyncArchnemesis);
@@ -219,7 +219,7 @@ public sealed class AntiCheatAndOnlineRankTests : IDisposable
         Assert.False(outcome.Applied);
         Assert.Equal(0, outcome.EloDelta);
         Assert.Equal(0, repo.GetRankedProfile().MatchesPlayed);
-        Assert.Equal("Flagged", repo.GetSessions(5)[0].AntiCheatStatus);
+        Assert.Equal("Flagged", repo.GetSessions(limit: 5)[0].AntiCheatStatus);
     }
 
     [Fact]
