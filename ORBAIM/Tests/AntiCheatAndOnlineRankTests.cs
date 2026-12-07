@@ -194,7 +194,16 @@ public sealed class AntiCheatAndOnlineRankTests : IDisposable
         monitor.SetPaused(false);
         monitor.RecordFrame(1.0);
         var pausedReport = monitor.EvaluateSession(
-            metrics with { ElapsedSeconds = 2.0 },
+            new SessionMetrics
+            {
+                ScenarioId = scenario.Id,
+                ScenarioName = scenario.Name,
+                Difficulty = scenario.Difficulty,
+                Score = 5400,
+                Hits = 52,
+                Misses = 4,
+                ElapsedSeconds = 2.0
+            },
             scenario,
             new RawInputManager.InputAuthenticitySnapshot(300, 0, 20, 0),
             integrityValid: true,
