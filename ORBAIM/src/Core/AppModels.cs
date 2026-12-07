@@ -132,6 +132,7 @@ public sealed record UserSettings
     public float MasterVolume { get; init; } = 0.65f;
     public string AccentPreset { get; init; } = "Indigo";
     public bool AutoCheckForUpdates { get; init; } = true;
+    public bool IncludeBetaUpdates { get; init; } = false;
     public string SelectedMapId { get; init; } = "Auto";
     public CrosshairSettings Crosshair { get; init; } = new();
     public AdsSettings Ads { get; init; } = new();

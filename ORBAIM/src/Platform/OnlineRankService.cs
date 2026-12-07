@@ -130,6 +130,125 @@ public static class OnlineLeaderboardLogic
         }
     }
 
+    public static IReadOnlyList<OnlineArchnemesisEntry> ParseGitHubIssueClaims(string issuesJson)
+    {
+        if (string.IsNullOrWhiteSpace(issuesJson))
+            return [];
+
+        try
+        {
+            using var doc = JsonDocument.Parse(issuesJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array)
+                return [];
+
+            var claims = new List<OnlineArchnemesisEntry>();
+            foreach (var issue in doc.RootElement.EnumerateArray())
+            {
+                if (issue.TryGetProperty("pull_request", out _))
+                    continue;
+
+                string title = issue.TryGetProperty("title", out var tProp) ? tProp.GetString() ?? string.Empty : string.Empty;
+                if (!title.Contains("Archnemesis Top 100", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                string body = issue.TryGetProperty("body", out var bProp) ? bProp.GetString() ?? string.Empty : string.Empty;
+                string? jsonBlock = ExtractJsonBlock(body);
+                if (string.IsNullOrWhiteSpace(jsonBlock))
+                    continue;
+
+                try
+                {
+                    using var claimDoc = JsonDocument.Parse(jsonBlock);
+                    var root = claimDoc.RootElement;
+                    string handle = root.TryGetProperty("playerHandle", out var hProp) ? hProp.GetString() ?? string.Empty : string.Empty;
+                    int elo = root.TryGetProperty("elo", out var eProp) && eProp.TryGetInt32(out int eVal) ? eVal : 0;
+                    int peakElo = root.TryGetProperty("peakElo", out var pProp) && pProp.TryGetInt32(out int pVal) ? pVal : elo;
+                    int matches = root.TryGetProperty("matchesPlayed", out var mProp) && mProp.TryGetInt32(out int mVal) ? mVal : 0;
+                    double acc = root.TryGetProperty("avgAccuracy", out var aProp) && aProp.TryGetDouble(out double aVal) ? aVal : -1;
+                    string acBadge = root.TryGetProperty("antiCheat", out var acProp) ? acProp.GetString() ?? string.Empty : string.Empty;
+                    string appVer = root.TryGetProperty("appVersion", out var vProp) ? vProp.GetString() ?? string.Empty : string.Empty;
+                    string submitted = root.TryGetProperty("submittedAtUtc", out var sProp) ? sProp.GetString() ?? string.Empty : string.Empty;
+                    string proof = root.TryGetProperty("proofSignature", out var sigProp) ? sigProp.GetString() ?? string.Empty : string.Empty;
+
+                    string cleanHandle = SanitizeHandle(handle);
+                    if (elo < RankCalculator.ArchnemesisFloorElo || matches <= 0 || acc is < 0 or > 100.0)
+                        continue;
+
+                    if (!string.Equals(acBadge, "Verified", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    if (!IntegritySeal.VerifyOnlineSubmissionProof(cleanHandle, elo, peakElo, matches, acc, appVer, acBadge, proof))
+                        continue;
+
+                    claims.Add(new OnlineArchnemesisEntry(
+                        0,
+                        cleanHandle,
+                        elo,
+                        Math.Max(elo, peakElo),
+                        matches,
+                        Math.Round(acc, 1),
+                        "Verified",
+                        proof,
+                        submitted));
+                }
+                catch
+                {
+                    // Skip malformed issue claim
+                }
+            }
+
+            return NormalizeAndRank(DeduplicateByHandle(claims));
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    public static IReadOnlyList<OnlineArchnemesisEntry> MergeRemoteSources(
+        IReadOnlyList<OnlineArchnemesisEntry> snapshotEntries,
+        IReadOnlyList<OnlineArchnemesisEntry> claimEntries)
+    {
+        if (snapshotEntries.Count == 0 && claimEntries.Count == 0)
+            return [];
+
+        var combined = new List<OnlineArchnemesisEntry>(snapshotEntries.Count + claimEntries.Count);
+        combined.AddRange(snapshotEntries);
+        combined.AddRange(claimEntries);
+        return NormalizeAndRank(DeduplicateByHandle(combined));
+    }
+
+    private static IEnumerable<OnlineArchnemesisEntry> DeduplicateByHandle(IEnumerable<OnlineArchnemesisEntry> entries)
+    {
+        var bestByHandle = new Dictionary<string, OnlineArchnemesisEntry>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in entries)
+        {
+            if (string.IsNullOrWhiteSpace(entry.PlayerHandle))
+                continue;
+
+            if (!bestByHandle.TryGetValue(entry.PlayerHandle, out var existing) ||
+                entry.Elo > existing.Elo ||
+                (entry.Elo == existing.Elo && entry.MatchesPlayed > existing.MatchesPlayed))
+            {
+                bestByHandle[entry.PlayerHandle] = entry;
+            }
+        }
+        return bestByHandle.Values;
+    }
+
+    private static string? ExtractJsonBlock(string body)
+    {
+        if (string.IsNullOrWhiteSpace(body))
+            return null;
+
+        int startBrace = body.IndexOf('{');
+        int endBrace = body.LastIndexOf('}');
+        if (startBrace >= 0 && endBrace > startBrace)
+            return body[startBrace..(endBrace + 1)];
+
+        return null;
+    }
+
     public static (IReadOnlyList<OnlineArchnemesisEntry> Board, int? LocalStanding) MergeLocalArchnemesisStanding(
         IReadOnlyList<OnlineArchnemesisEntry> remoteEntries,
         string localHandle,
@@ -150,12 +269,13 @@ public static class OnlineLeaderboardLogic
         bool eligible = IsEligibleForOnlineRank(localProfile, report);
         if (eligible)
         {
+            double roundedAcc = Math.Round(Math.Clamp(avgAccuracy, 0, 100), 1);
             string proof = IntegritySeal.ComputeOnlineSubmissionProof(
                 cleanHandle,
                 localProfile.Elo,
                 Math.Max(localProfile.Elo, localProfile.PeakElo),
                 localProfile.MatchesPlayed,
-                avgAccuracy,
+                roundedAcc,
                 appVersion,
                 report.BadgeLabel);
 
@@ -165,7 +285,7 @@ public static class OnlineLeaderboardLogic
                 localProfile.Elo,
                 Math.Max(localProfile.Elo, localProfile.PeakElo),
                 localProfile.MatchesPlayed,
-                Math.Round(Math.Clamp(avgAccuracy, 0, 100), 1),
+                roundedAcc,
                 report.BadgeLabel,
                 proof,
                 DateTime.UtcNow.ToString("O"),
@@ -204,12 +324,13 @@ public static class OnlineLeaderboardLogic
         string appVersion)
     {
         string cleanHandle = SanitizeHandle(handle);
+        double roundedAcc = Math.Round(Math.Clamp(avgAccuracy, 0, 100), 1);
         string proof = IntegritySeal.ComputeOnlineSubmissionProof(
             cleanHandle,
             profile.Elo,
             Math.Max(profile.Elo, profile.PeakElo),
             profile.MatchesPlayed,
-            avgAccuracy,
+            roundedAcc,
             appVersion,
             report.BadgeLabel);
 
@@ -220,7 +341,7 @@ public static class OnlineLeaderboardLogic
             elo = profile.Elo,
             peakElo = Math.Max(profile.Elo, profile.PeakElo),
             matchesPlayed = profile.MatchesPlayed,
-            avgAccuracy = Math.Round(avgAccuracy, 1),
+            avgAccuracy = roundedAcc,
             antiCheat = report.BadgeLabel,
             appVersion,
             submittedAtUtc = DateTime.UtcNow.ToString("O"),
@@ -234,6 +355,16 @@ public static class OnlineLeaderboardLogic
         string title = Uri.EscapeDataString($"[Archnemesis Top 100] {SanitizeHandle(handle)} ({elo} ELO)");
         string body = Uri.EscapeDataString($"```json\n{signedJsonPayload}\n```");
         return $"https://github.com/{UpdateManifestLogic.DefaultOwner}/{UpdateManifestLogic.DefaultRepo}/issues/new?title={title}&body={body}";
+    }
+
+    public static bool IsReadOnlySnapshotUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+            return true;
+
+        string trimmed = url.Trim();
+        return trimmed.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ||
+               trimmed.Contains("raw.githubusercontent.com", StringComparison.OrdinalIgnoreCase);
     }
 }
 
@@ -292,12 +423,68 @@ public sealed class OnlineRankService : IDisposable
         {
             try
             {
-                string endpoint = !string.IsNullOrWhiteSpace(settings.LeaderboardEndpointUrl)
+                bool usingCustomEndpoint = !string.IsNullOrWhiteSpace(settings.LeaderboardEndpointUrl);
+                string endpoint = usingCustomEndpoint
                     ? settings.LeaderboardEndpointUrl.Trim()
                     : OnlineLeaderboardLogic.DefaultSnapshotUrl;
 
-                string json = await _http.GetStringAsync(endpoint).ConfigureAwait(false);
-                var remoteEntries = OnlineLeaderboardLogic.ParseEntries(json);
+                IReadOnlyList<OnlineArchnemesisEntry> snapshotEntries = [];
+                IReadOnlyList<OnlineArchnemesisEntry> claimEntries = [];
+                bool anyRemoteSucceeded = false;
+                string lastError = string.Empty;
+
+                // 1. Fetch curated JSON snapshot (cache-busted so newly pushed standings appear promptly)
+                try
+                {
+                    string sep = endpoint.Contains('?') ? "&" : "?";
+                    string bustedUrl = $"{endpoint}{sep}t={DateTimeOffset.UtcNow.ToUnixTimeSeconds()}";
+                    using var req = new HttpRequestMessage(HttpMethod.Get, bustedUrl);
+                    req.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoCache = true };
+                    using var resp = await _http.SendAsync(req).ConfigureAwait(false);
+                    if (resp.IsSuccessStatusCode)
+                    {
+                        string json = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        snapshotEntries = OnlineLeaderboardLogic.ParseEntries(json);
+                        anyRemoteSucceeded = true;
+                    }
+                    else
+                    {
+                        lastError = $"Snapshot HTTP {(int)resp.StatusCode}";
+                    }
+                }
+                catch (Exception ex)
+                {
+                    lastError = ex.Message;
+                }
+
+                // 2. When using official GitHub board, also aggregate verified [Archnemesis Top 100] claims from GitHub Issues
+                if (!usingCustomEndpoint)
+                {
+                    try
+                    {
+                        string issuesUrl = $"https://api.github.com/repos/{UpdateManifestLogic.DefaultOwner}/{UpdateManifestLogic.DefaultRepo}/issues?state=all&per_page=100";
+                        using var ireq = new HttpRequestMessage(HttpMethod.Get, issuesUrl);
+                        ireq.Headers.Accept.ParseAdd("application/vnd.github+json");
+                        using var iresp = await _http.SendAsync(ireq).ConfigureAwait(false);
+                        if (iresp.IsSuccessStatusCode)
+                        {
+                            string issuesJson = await iresp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            claimEntries = OnlineLeaderboardLogic.ParseGitHubIssueClaims(issuesJson);
+                            anyRemoteSucceeded = true;
+                        }
+                        else if (string.IsNullOrWhiteSpace(lastError))
+                        {
+                            lastError = $"GitHub API HTTP {(int)iresp.StatusCode}";
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        if (string.IsNullOrWhiteSpace(lastError))
+                            lastError = ex.Message;
+                    }
+                }
+
+                var remoteEntries = OnlineLeaderboardLogic.MergeRemoteSources(snapshotEntries, claimEntries);
                 string appVer = UpdateManifestLogic.GetAssemblySemver();
                 var (merged, standing) = OnlineLeaderboardLogic.MergeLocalArchnemesisStanding(
                     remoteEntries,
@@ -318,10 +505,17 @@ public sealed class OnlineRankService : IDisposable
                     state = OnlineSyncState.BlockedByAntiCheat;
                     message = $"Online submission blocked by ORBAIM Anti-Cheat: {report.Summary}";
                 }
+                else if (!anyRemoteSucceeded && merged.Count == 0)
+                {
+                    state = OnlineSyncState.Error;
+                    message = $"Online board unreachable ({(string.IsNullOrWhiteSpace(lastError) ? "network error" : lastError)}).";
+                }
                 else if (!isArchnemesisRank)
                 {
                     state = OnlineSyncState.LockedBelowArchnemesis;
-                    message = $"Reach 2,500 ELO (Archnemesis) to compete on the Online Top 100 - #1 ladder ({merged.Count} listed).";
+                    message = merged.Count > 0
+                        ? $"Online board synced ({merged.Count} Archnemesis listed). Reach 2,500 ELO to enter Top 100 - #1."
+                        : "Online board connected (0 verified Archnemesis entries published yet). Reach 2,500 ELO to qualify.";
                 }
                 else
                 {
@@ -336,7 +530,7 @@ public sealed class OnlineRankService : IDisposable
                     eligible,
                     standing,
                     message,
-                    DateTime.UtcNow.ToString("O"),
+                    anyRemoteSucceeded ? DateTime.UtcNow.ToString("O") : _snapshot.LastSyncedUtc,
                     merged,
                     claim));
             }
@@ -389,6 +583,7 @@ public sealed class OnlineRankService : IDisposable
         string claimJson = OnlineLeaderboardLogic.BuildSignedClaimPayload(settings.PlayerHandle, profile, avgAccuracy, report, appVer);
 
         if (!string.IsNullOrWhiteSpace(settings.LeaderboardEndpointUrl) &&
+            !OnlineLeaderboardLogic.IsReadOnlySnapshotUrl(settings.LeaderboardEndpointUrl) &&
             Uri.TryCreate(settings.LeaderboardEndpointUrl.Trim(), UriKind.Absolute, out var customUri) &&
             customUri.Scheme == Uri.UriSchemeHttps)
         {
@@ -421,7 +616,7 @@ public sealed class OnlineRankService : IDisposable
             return;
         }
 
-        // Open verified GitHub issue claim on the official ORBAIM repository
+        // Open verified GitHub issue claim on the official ORBAIM repository (automatically indexed on live sync)
         if (OperatingSystem.IsWindows())
         {
             string url = OnlineLeaderboardLogic.BuildGitHubClaimIssueUrl(claimJson, settings.PlayerHandle, profile.Elo);
@@ -433,7 +628,7 @@ public sealed class OnlineRankService : IDisposable
             State = OnlineSyncState.Submitted,
             IsArchnemesisEligible = true,
             SignedClaimPayload = claimJson,
-            StatusMessage = "Verified Archnemesis proof generated. Submit opened in browser."
+            StatusMessage = "Verified Archnemesis claim opened in browser. Submit the GitHub issue to publish live."
         });
     }
 

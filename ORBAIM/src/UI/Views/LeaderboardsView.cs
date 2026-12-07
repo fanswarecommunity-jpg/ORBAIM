@@ -13,6 +13,7 @@ public sealed class LeaderboardsView
 {
     private int _filterIdx;
     private int _tabIdx;
+    private float _copiedTimer;
 
     public void Render(
         ImGuiController imgui,
@@ -25,6 +26,9 @@ public sealed class LeaderboardsView
         Action? onRefreshOnline = null,
         Action? onSubmitOnline = null)
     {
+        if (_copiedTimer > 0f)
+            _copiedTimer = MathF.Max(0f, _copiedTimer - 1f / 60f);
+
         var accent = ThemePalette.AccentPrimary(accentPreset);
         var softAccent = ThemePalette.AccentSoft(accentPreset);
         float availW = ImGui.GetContentRegionAvail().X;
@@ -87,24 +91,35 @@ public sealed class LeaderboardsView
                 ThemePalette.TextWrappedColored(
                     archEligible ? ThemePalette.Amber : ThemePalette.TextMuted,
                     archEligible
-                        ? $"ARCHEMESIS ONLINE STANDING: #{onlineSnap?.LocalOnlineStanding ?? rankInfo.ArchnemesisStanding ?? 100}"
-                        : "ARCHEMESIS EXCLUSIVE ONLINE LADDER (2,500+ ELO & ANTI-CHEAT VERIFIED REQUIRED)",
+                        ? $"ARCHNEMESIS ONLINE STANDING: #{onlineSnap?.LocalOnlineStanding ?? rankInfo.ArchnemesisStanding ?? 100}"
+                        : "ARCHNEMESIS EXCLUSIVE ONLINE LADDER (2,500+ ELO & ANTI-CHEAT VERIFIED REQUIRED)",
                     ImGui.GetCursorPosX() + cardInnerW);
 
                 ImGui.Dummy(new Vector2(0, 2f));
                 ThemePalette.TextWrappedColored(
-                    ThemePalette.TextSecondary,
+                    onlineSnap?.State == OnlineSyncState.Error ? ThemePalette.Rose : ThemePalette.TextSecondary,
                     onlineSnap?.StatusMessage ?? "Sync to load verified Archnemesis Top 100 - #1 standings.",
                     ImGui.GetCursorPosX() + cardInnerW);
                 ImGui.Dummy(new Vector2(0, 8f));
 
-                if (ThemePalette.SecondaryButton("Refresh Board", new Vector2(142f, 32f)))
+                bool fetching = onlineSnap?.State == OnlineSyncState.Fetching;
+                if (ThemePalette.SecondaryButton(fetching ? "Syncing..." : "Refresh Board", new Vector2(142f, 32f)) && !fetching)
                     onRefreshOnline?.Invoke();
                 if (archEligible)
                 {
                     ImGui.SameLine(0, 8f);
                     if (ThemePalette.PrimaryButton("Submit / Claim Top 100 Spot", accentPreset, new Vector2(236f, 32f)))
                         onSubmitOnline?.Invoke();
+
+                    if (onlineSnap is not null && !string.IsNullOrWhiteSpace(onlineSnap.SignedClaimPayload))
+                    {
+                        ImGui.SameLine(0, 8f);
+                        if (ThemePalette.SecondaryButton(_copiedTimer > 0f ? "Copied!" : "Copy Proof JSON", new Vector2(142f, 32f)))
+                        {
+                            ImGui.SetClipboardText(onlineSnap.SignedClaimPayload);
+                            _copiedTimer = 2.0f;
+                        }
+                    }
                 }
                 ImGui.Dummy(new Vector2(0, 8f));
 

@@ -194,7 +194,11 @@ public sealed class TrainingEngine
 
     public void SetPaused(bool paused)
     {
-        if (IsRunning && !IsCompleted) IsPaused = paused;
+        if (IsRunning && !IsCompleted)
+        {
+            IsPaused = paused;
+            AntiCheat.SetPaused(paused);
+        }
     }
 
     public void FinishEarly()
@@ -860,10 +864,12 @@ public sealed class TrainingEngine
 
         double? reactionSample = null;
         var primary = hitMap.Keys.First();
-        double reaction = Math.Max(40.0, HighPrecisionTimer.NowMilliseconds() - primary.SpawnTimestampMs);
+        double elapsedSinceSpawn = HighPrecisionTimer.NowMilliseconds() - primary.SpawnTimestampMs;
+        double reaction = Math.Max(75.0, elapsedSinceSpawn);
         _reactionSamplesMs.Add(reaction);
         Metrics.AverageReactionMs = Math.Round(_reactionSamplesMs.Average(), 1);
-        reactionSample = reaction;
+        if (elapsedSinceSpawn >= 75.0)
+            reactionSample = elapsedSinceSpawn;
         AntiCheat.RecordShot(hit: true, reactionMs: reactionSample);
 
         bool destroyedAny = false;
@@ -971,10 +977,12 @@ public sealed class TrainingEngine
         double? reactionSample = null;
         if (!isTrackingSample)
         {
-            double reaction = Math.Max(40.0, HighPrecisionTimer.NowMilliseconds() - hitTarget.SpawnTimestampMs);
+            double elapsedSinceSpawn = HighPrecisionTimer.NowMilliseconds() - hitTarget.SpawnTimestampMs;
+            double reaction = Math.Max(75.0, elapsedSinceSpawn);
             _reactionSamplesMs.Add(reaction);
             Metrics.AverageReactionMs = Math.Round(_reactionSamplesMs.Average(), 1);
-            reactionSample = reaction;
+            if (elapsedSinceSpawn >= 75.0)
+                reactionSample = elapsedSinceSpawn;
         }
         AntiCheat.RecordShot(hit: true, reactionMs: reactionSample);
 

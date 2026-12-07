@@ -125,19 +125,30 @@ public sealed class RankAndUpdaterTests
         Assert.True(UpdateManifestLogic.CompareVersions("1.0.3", "1.0.4-beta") < 0);
         Assert.True(UpdateManifestLogic.CompareVersions("1.0.4-beta", "1.0.4") < 0);
 
+        Assert.True(UpdateManifestLogic.IsPrereleaseVersion("1.0.4-beta"));
+        Assert.True(UpdateManifestLogic.IsPrereleaseVersion("v1.0.6-beta"));
+        Assert.False(UpdateManifestLogic.IsPrereleaseVersion("1.0.5"));
+
+        // Stable users (IncludeBetaUpdates = false) never receive -beta / prerelease updates
+        Assert.False(UpdateManifestLogic.ShouldOfferUpdate("1.0.5", "v1.0.6-beta", candidateIsGitHubPrerelease: true, includeBetaUpdates: false));
+        Assert.False(UpdateManifestLogic.ShouldOfferUpdate("1.0.5", "v1.0.6-beta", candidateIsGitHubPrerelease: false, includeBetaUpdates: false));
+        Assert.True(UpdateManifestLogic.ShouldOfferUpdate("1.0.5", "v1.0.6-beta", candidateIsGitHubPrerelease: true, includeBetaUpdates: true));
+        Assert.True(UpdateManifestLogic.ShouldOfferUpdate("1.0.4-beta", "v1.0.5", candidateIsGitHubPrerelease: false, includeBetaUpdates: false));
+        Assert.False(UpdateManifestLogic.ShouldOfferUpdate("1.0.5", "v1.0.5", candidateIsGitHubPrerelease: false, includeBetaUpdates: true));
+
         Assert.Equal(
-            "v1.0.4-beta",
-            UpdateManifestLogic.ExtractTagFromLocation("https://github.com/fanswarecommunity-jpg/ORBAIM/releases/tag/v1.0.4-beta"));
+            "v1.0.5",
+            UpdateManifestLogic.ExtractTagFromLocation("https://github.com/fanswarecommunity-jpg/ORBAIM/releases/tag/v1.0.5"));
         Assert.Equal(
             "releases",
             UpdateManifestLogic.ExtractTagFromLocation("https://github.com/fanswarecommunity-jpg/ORBAIM/releases"));
 
         const string sums = """
             0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  ORBAIM-Portable.zip
-            fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210 *ORBAIM-Setup-v1.0.4-beta.exe
+            fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210 *ORBAIM-Setup-v1.0.5.exe
             """;
-        Assert.True(UpdateManifestLogic.TryExtractInstallerEntry(sums, "v1.0.4-beta", out string fileName, out string sha));
-        Assert.Equal("ORBAIM-Setup-v1.0.4-beta.exe", fileName);
+        Assert.True(UpdateManifestLogic.TryExtractInstallerEntry(sums, "v1.0.5", out string fileName, out string sha));
+        Assert.Equal("ORBAIM-Setup-v1.0.5.exe", fileName);
         Assert.Equal("fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210", sha);
     }
 

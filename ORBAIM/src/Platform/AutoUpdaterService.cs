@@ -79,7 +79,7 @@ public static partial class UpdateManifestLogic
         if (asmVer is not null)
             return $"{asmVer.Major}.{asmVer.Minor}.{Math.Max(0, asmVer.Build)}";
 
-        return "1.0.4-beta";
+        return "1.0.5";
     }
 
     public static bool TryParseSemver(string? raw, out Version parsed)
@@ -153,12 +153,31 @@ public static partial class UpdateManifestLogic
         return 0;
     }
 
+    public static bool IsPrereleaseVersion(string? raw)
+        => TryParseSemver(raw, out _, out string prerelease) && !string.IsNullOrWhiteSpace(prerelease);
+
     public static bool IsNewerVersion(string currentVersion, string latestTag)
     {
         if (!TryParseSemver(currentVersion, out _, out _) || !TryParseSemver(latestTag, out _, out _))
             return false;
 
         return CompareVersions(latestTag, currentVersion) > 0;
+    }
+
+    public static bool ShouldOfferUpdate(
+        string currentVersion,
+        string candidateTag,
+        bool candidateIsGitHubPrerelease,
+        bool includeBetaUpdates)
+    {
+        if (!TryParseSemver(currentVersion, out _, out _) || !TryParseSemver(candidateTag, out _, out string prerelease))
+            return false;
+
+        bool candidateIsBeta = candidateIsGitHubPrerelease || !string.IsNullOrWhiteSpace(prerelease);
+        if (candidateIsBeta && !includeBetaUpdates)
+            return false;
+
+        return CompareVersions(candidateTag, currentVersion) > 0;
     }
 
     public static string ExtractTagFromLocation(string? locationOrUrl)
@@ -248,16 +267,19 @@ public sealed class AutoUpdaterService : IDisposable
 
     private CancellationTokenSource? _cts;
     private CancellationTokenSource? _catalogCts;
+    private volatile bool _includeBetaUpdates;
     private UpdaterStatusSnapshot _snapshot;
     private ReleaseCatalogSnapshot _releaseCatalog = new(false, string.Empty, []);
 
     public AutoUpdaterService(
         string? currentVersion = null,
         string owner = UpdateManifestLogic.DefaultOwner,
-        string repo = UpdateManifestLogic.DefaultRepo)
+        string repo = UpdateManifestLogic.DefaultRepo,
+        bool includeBetaUpdates = false)
     {
         _owner = owner;
         _repo = repo;
+        _includeBetaUpdates = includeBetaUpdates;
         _currentVersion = string.IsNullOrWhiteSpace(currentVersion)
             ? UpdateManifestLogic.GetAssemblySemver()
             : currentVersion.Trim().TrimStart('v', 'V');
@@ -290,6 +312,10 @@ public sealed class AutoUpdaterService : IDisposable
             $"Running ORBAIM v{_currentVersion}. Click Check for Updates to query GitHub Releases.",
             string.Empty);
     }
+
+    public bool IncludeBetaUpdates => _includeBetaUpdates;
+
+    public void SetIncludeBetaUpdates(bool enabled) => _includeBetaUpdates = enabled;
 
     public UpdaterStatusSnapshot GetSnapshot()
     {
@@ -401,81 +427,87 @@ public sealed class AutoUpdaterService : IDisposable
         Task.Run(() => DownloadSpecificReleaseCoreAsync(release, onExitForInstall, token), token);
     }
 
+    private async Task<List<ReleaseEntryInfo>> FetchParsedReleasesAsync(CancellationToken ct)
+    {
+        string url = $"https://api.github.com/repos/{_owner}/{_repo}/releases?per_page=25";
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        req.Headers.Accept.ParseAdd("application/vnd.github+json");
+        using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        resp.EnsureSuccessStatusCode();
+
+        string json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        using var doc = JsonDocument.Parse(json);
+
+        var list = new List<ReleaseEntryInfo>();
+        if (doc.RootElement.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in doc.RootElement.EnumerateArray())
+            {
+                if (item.TryGetProperty("draft", out var draftProp) && draftProp.GetBoolean())
+                    continue;
+
+                string tag = item.TryGetProperty("tag_name", out var tagProp) ? tagProp.GetString() ?? string.Empty : string.Empty;
+                if (!UpdateManifestLogic.TryParseSemver(tag, out _, out _))
+                    continue;
+
+                string title = item.TryGetProperty("name", out var nameProp) ? nameProp.GetString() ?? tag : tag;
+                string published = item.TryGetProperty("published_at", out var pubProp) ? pubProp.GetString() ?? string.Empty : string.Empty;
+                bool isPre = item.TryGetProperty("prerelease", out var preProp) && preProp.GetBoolean();
+
+                string installerName = string.Empty;
+                string installerUrl = string.Empty;
+                string shaSumsUrl = string.Empty;
+                long installerSize = 0;
+
+                if (item.TryGetProperty("assets", out var assetsProp) && assetsProp.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var asset in assetsProp.EnumerateArray())
+                    {
+                        string aName = asset.TryGetProperty("name", out var an) ? an.GetString() ?? string.Empty : string.Empty;
+                        string aUrl = asset.TryGetProperty("browser_download_url", out var au) ? au.GetString() ?? string.Empty : string.Empty;
+                        long aSize = asset.TryGetProperty("size", out var asz) && asz.TryGetInt64(out long parsedSize) ? parsedSize : 0;
+
+                        if (aName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+                            aName.StartsWith("ORBAIM-Setup-", StringComparison.OrdinalIgnoreCase) &&
+                            string.IsNullOrEmpty(installerUrl))
+                        {
+                            installerName = aName;
+                            installerUrl = aUrl;
+                            installerSize = aSize;
+                        }
+                        else if (string.Equals(aName, "SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase))
+                        {
+                            shaSumsUrl = aUrl;
+                        }
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(installerUrl))
+                    continue;
+
+                string verLabel = tag.Trim().TrimStart('v', 'V');
+                list.Add(new ReleaseEntryInfo(
+                    TagName: tag,
+                    VersionLabel: verLabel,
+                    Title: string.IsNullOrWhiteSpace(title) ? tag : title,
+                    PublishedAtIso: published,
+                    IsPrerelease: isPre || UpdateManifestLogic.IsPrereleaseVersion(verLabel),
+                    InstallerFileName: installerName,
+                    InstallerDownloadUrl: installerUrl,
+                    ShaSumsUrl: shaSumsUrl,
+                    InstallerSizeBytes: installerSize));
+            }
+        }
+
+        list.Sort((a, b) => UpdateManifestLogic.CompareVersions(b.VersionLabel, a.VersionLabel));
+        return list;
+    }
+
     private async Task FetchReleasesCoreAsync(CancellationToken ct)
     {
         try
         {
-            string url = $"https://api.github.com/repos/{_owner}/{_repo}/releases?per_page=25";
-            using var req = new HttpRequestMessage(HttpMethod.Get, url);
-            req.Headers.Accept.ParseAdd("application/vnd.github+json");
-            using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
-            resp.EnsureSuccessStatusCode();
-
-            string json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            using var doc = JsonDocument.Parse(json);
-
-            var list = new List<ReleaseEntryInfo>();
-            if (doc.RootElement.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var item in doc.RootElement.EnumerateArray())
-                {
-                    if (item.TryGetProperty("draft", out var draftProp) && draftProp.GetBoolean())
-                        continue;
-
-                    string tag = item.TryGetProperty("tag_name", out var tagProp) ? tagProp.GetString() ?? string.Empty : string.Empty;
-                    if (!UpdateManifestLogic.TryParseSemver(tag, out _, out _))
-                        continue;
-
-                    string title = item.TryGetProperty("name", out var nameProp) ? nameProp.GetString() ?? tag : tag;
-                    string published = item.TryGetProperty("published_at", out var pubProp) ? pubProp.GetString() ?? string.Empty : string.Empty;
-                    bool isPre = item.TryGetProperty("prerelease", out var preProp) && preProp.GetBoolean();
-
-                    string installerName = string.Empty;
-                    string installerUrl = string.Empty;
-                    string shaSumsUrl = string.Empty;
-                    long installerSize = 0;
-
-                    if (item.TryGetProperty("assets", out var assetsProp) && assetsProp.ValueKind == JsonValueKind.Array)
-                    {
-                        foreach (var asset in assetsProp.EnumerateArray())
-                        {
-                            string aName = asset.TryGetProperty("name", out var an) ? an.GetString() ?? string.Empty : string.Empty;
-                            string aUrl = asset.TryGetProperty("browser_download_url", out var au) ? au.GetString() ?? string.Empty : string.Empty;
-                            long aSize = asset.TryGetProperty("size", out var asz) && asz.TryGetInt64(out long parsedSize) ? parsedSize : 0;
-
-                            if (aName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
-                                aName.StartsWith("ORBAIM-Setup-", StringComparison.OrdinalIgnoreCase) &&
-                                string.IsNullOrEmpty(installerUrl))
-                            {
-                                installerName = aName;
-                                installerUrl = aUrl;
-                                installerSize = aSize;
-                            }
-                            else if (string.Equals(aName, "SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase))
-                            {
-                                shaSumsUrl = aUrl;
-                            }
-                        }
-                    }
-
-                    if (string.IsNullOrWhiteSpace(installerUrl))
-                        continue;
-
-                    string verLabel = tag.Trim().TrimStart('v', 'V');
-                    list.Add(new ReleaseEntryInfo(
-                        TagName: tag,
-                        VersionLabel: verLabel,
-                        Title: string.IsNullOrWhiteSpace(title) ? tag : title,
-                        PublishedAtIso: published,
-                        IsPrerelease: isPre || verLabel.Contains('-', StringComparison.Ordinal),
-                        InstallerFileName: installerName,
-                        InstallerDownloadUrl: installerUrl,
-                        ShaSumsUrl: shaSumsUrl,
-                        InstallerSizeBytes: installerSize));
-                }
-            }
-
-            list.Sort((a, b) => UpdateManifestLogic.CompareVersions(b.VersionLabel, a.VersionLabel));
+            var list = await FetchParsedReleasesAsync(ct).ConfigureAwait(false);
             SetCatalogSnapshot(new ReleaseCatalogSnapshot(false, list.Count == 0 ? "No installer releases found on GitHub." : string.Empty, list));
         }
         catch (OperationCanceledException)
@@ -492,15 +524,48 @@ public sealed class AutoUpdaterService : IDisposable
     {
         try
         {
+            bool includeBeta = _includeBetaUpdates;
             SetSnapshot(s => s with
             {
                 State = AutoUpdaterState.Checking,
                 DownloadProgress = 0f,
-                StatusMessage = "Checking GitHub Releases for latest version..."
+                StatusMessage = includeBeta
+                    ? "Checking GitHub Releases (including -beta pre-releases)..."
+                    : "Checking GitHub Releases for latest stable version..."
             });
 
-            string latestTag = await ResolveLatestTagAsync(ct).ConfigureAwait(false);
-            if (!UpdateManifestLogic.TryParseSemver(latestTag, out _))
+            string candidateTag = string.Empty;
+            bool candidateIsPrerelease = false;
+            string explicitSumsUrl = string.Empty;
+            string fallbackFileName = string.Empty;
+
+            if (includeBeta)
+            {
+                try
+                {
+                    var releases = await FetchParsedReleasesAsync(ct).ConfigureAwait(false);
+                    if (releases.Count > 0)
+                    {
+                        var best = releases[0];
+                        candidateTag = best.TagName;
+                        candidateIsPrerelease = best.IsPrerelease;
+                        explicitSumsUrl = best.ShaSumsUrl;
+                        fallbackFileName = best.InstallerFileName;
+                    }
+                }
+                catch
+                {
+                    // Fall back cleanly to /releases/latest if API fails or is rate-limited
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(candidateTag))
+            {
+                candidateTag = await ResolveLatestTagAsync(ct).ConfigureAwait(false);
+                candidateIsPrerelease = UpdateManifestLogic.IsPrereleaseVersion(candidateTag);
+            }
+
+            if (!UpdateManifestLogic.TryParseSemver(candidateTag, out _))
             {
                 SetSnapshot(s => s with
                 {
@@ -510,35 +575,40 @@ public sealed class AutoUpdaterService : IDisposable
                 return;
             }
 
-            if (!UpdateManifestLogic.IsNewerVersion(_currentVersion, latestTag))
+            if (!UpdateManifestLogic.ShouldOfferUpdate(_currentVersion, candidateTag, candidateIsPrerelease, includeBeta))
             {
                 SetSnapshot(s => s with
                 {
                     State = AutoUpdaterState.UpToDate,
-                    LatestTag = latestTag,
-                    StatusMessage = $"You are on the latest version (v{_currentVersion})."
+                    LatestTag = candidateTag,
+                    StatusMessage = includeBeta
+                        ? $"You are on the latest version (v{_currentVersion})."
+                        : $"You are on the latest stable version (v{_currentVersion})."
                 });
                 return;
             }
 
             // Fetch SHA256SUMS.txt directly from release download URL (zero API rate-limit)
-            string sumsUrl = UpdateManifestLogic.BuildDownloadUrl(latestTag, "SHA256SUMS.txt", _owner, _repo);
+            string sumsUrl = !string.IsNullOrWhiteSpace(explicitSumsUrl)
+                ? explicitSumsUrl
+                : UpdateManifestLogic.BuildDownloadUrl(candidateTag, "SHA256SUMS.txt", _owner, _repo);
             string sumsText = await _http.GetStringAsync(sumsUrl, ct).ConfigureAwait(false);
 
-            if (!UpdateManifestLogic.TryExtractInstallerEntry(sumsText, latestTag, out string fileName, out string sha256))
+            if (!UpdateManifestLogic.TryExtractInstallerEntry(sumsText, candidateTag, out string fileName, out string sha256))
             {
-                string semver = latestTag.TrimStart('v', 'V');
-                fileName = $"ORBAIM-Setup-v{semver}.exe";
+                string semver = candidateTag.TrimStart('v', 'V');
+                fileName = !string.IsNullOrWhiteSpace(fallbackFileName) ? fallbackFileName : $"ORBAIM-Setup-v{semver}.exe";
                 sha256 = string.Empty;
             }
 
+            string channelTag = candidateIsPrerelease ? "Beta Pre-release" : "Release";
             SetSnapshot(s => s with
             {
                 State = AutoUpdaterState.UpdateAvailable,
-                LatestTag = latestTag,
+                LatestTag = candidateTag,
                 InstallerFileName = fileName,
                 ExpectedSha256 = sha256,
-                StatusMessage = $"Update {latestTag} is available ({fileName}). Ready to download & install."
+                StatusMessage = $"{channelTag} {candidateTag} is available ({fileName}). Ready to download & install."
             });
         }
         catch (OperationCanceledException)

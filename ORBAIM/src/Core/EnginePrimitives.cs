@@ -16,7 +16,7 @@ public sealed class HighPrecisionTimer
         long now = System.Diagnostics.Stopwatch.GetTimestamp();
         double dt = (double)(now - _lastTicks) / _frequency;
         _lastTicks = now;
-        return Math.Clamp(dt, 0.0, 0.05);
+        return Math.Clamp(dt, 0.0, 0.25);
     }
 
     public static long NowMilliseconds()

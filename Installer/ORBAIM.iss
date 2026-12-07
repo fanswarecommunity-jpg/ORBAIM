@@ -3,11 +3,11 @@
 ; Preserves user data in %LOCALAPPDATA%\ORBAIM across upgrades and uninstallation.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.4-beta"
+  #define MyAppVersion "1.0.5"
 #endif
 
 #ifndef MyAppNumericVersion
-  #define MyAppNumericVersion "1.0.4"
+  #define MyAppNumericVersion "1.0.5"
 #endif
 
 #ifndef SourceDir

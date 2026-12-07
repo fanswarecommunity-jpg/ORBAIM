@@ -179,7 +179,8 @@ public sealed class SettingsView
         Action? onRefreshOnlineBoard = null,
         ReleaseCatalogSnapshot? releaseCatalog = null,
         Action? onFetchReleases = null,
-        Action<ReleaseEntryInfo>? onInstallSpecificRelease = null)
+        Action<ReleaseEntryInfo>? onInstallSpecificRelease = null,
+        Action<bool>? onBetaChannelChanged = null)
     {
         if (_savedBannerTimer > 0f)
             _savedBannerTimer = MathF.Max(0f, _savedBannerTimer - deltaSeconds);
@@ -344,7 +345,7 @@ public sealed class SettingsView
                     RenderAudioSection(imgui, form);
                     break;
                 case SettingsCategory.Updates:
-                    RenderUpdatesSection(imgui, panelInnerW, softAccent, updaterSnap, onCheckUpdates, onDownloadInstallUpdate, releaseCatalog, onFetchReleases, onInstallSpecificRelease);
+                    RenderUpdatesSection(imgui, panelInnerW, softAccent, updaterSnap, onCheckUpdates, onDownloadInstallUpdate, releaseCatalog, onFetchReleases, onInstallSpecificRelease, onBetaChannelChanged);
                     break;
             }
         }
@@ -857,16 +858,24 @@ public sealed class SettingsView
         Action? onDownloadInstallUpdate,
         ReleaseCatalogSnapshot? releaseCatalog,
         Action? onFetchReleases,
-        Action<ReleaseEntryInfo>? onInstallSpecificRelease)
+        Action<ReleaseEntryInfo>? onInstallSpecificRelease,
+        Action<bool>? onBetaChannelChanged)
     {
         bool autoCheck = _draft.AutoCheckForUpdates;
         if (ImGui.Checkbox("Automatically check for updates on launch", ref autoCheck))
             _draft = _draft with { AutoCheckForUpdates = autoCheck };
 
+        bool includeBeta = _draft.IncludeBetaUpdates;
+        if (ImGui.Checkbox("Receive Beta (-beta Pre-release) updates", ref includeBeta))
+        {
+            _draft = _draft with { IncludeBetaUpdates = includeBeta };
+            onBetaChannelChanged?.Invoke(includeBeta);
+        }
+
         ImGui.Dummy(new Vector2(0, 6f));
 
         float boxW = MathF.Min(680f, panelInnerW);
-        float cardH = boxW < 520f ? 228f : 208f;
+        float cardH = boxW < 520f ? 250f : 230f;
         string curVer = snap?.CurrentVersion ?? UpdateManifestLogic.GetAssemblySemver();
         bool busy = snap is not null && snap.State is AutoUpdaterState.Checking or AutoUpdaterState.Downloading or AutoUpdaterState.Verifying;
 
@@ -878,6 +887,11 @@ public sealed class SettingsView
             ImGui.PushFont(imgui.DisplayFont);
             ThemePalette.TextColored(softAccent, $"ORBAIM v{curVer}");
             ImGui.PopFont();
+            ThemePalette.TextColored(
+                _draft.IncludeBetaUpdates ? ThemePalette.Amber : ThemePalette.Emerald,
+                _draft.IncludeBetaUpdates
+                    ? "Update Channel: Beta Pre-releases Enabled (-beta)"
+                    : "Update Channel: Stable Releases Only (Beta skipped)");
 
             if (snap is not null)
             {
@@ -963,16 +977,17 @@ public sealed class SettingsView
                     foreach (var rel in releases)
                     {
                         int cmp = UpdateManifestLogic.CompareVersions(rel.VersionLabel, curVer);
+                        string betaTag = rel.IsPrerelease ? " [Beta]" : string.Empty;
                         string badge = cmp == 0
-                            ? "Installed"
+                            ? $"Installed{betaTag}"
                             : cmp < 0
-                                ? "Downgrade (Older)"
-                                : "Upgrade (Newer)";
+                                ? $"Downgrade{betaTag}"
+                                : $"Upgrade{betaTag}";
                         string sizeStr = rel.InstallerSizeBytes > 0
                             ? $"{rel.InstallerSizeBytes / (1024.0 * 1024.0):F1} MB"
                             : "Installer";
                         string datePart = rel.PublishedAtIso.Length >= 10 ? rel.PublishedAtIso[..10] : "";
-                        string rowText = $"{rel.TagName,-14} · {badge,-18} · {sizeStr,-8} · {datePart}";
+                        string rowText = $"{rel.TagName,-15} · {badge,-19} · {sizeStr,-8} · {datePart}";
 
                         bool isSel = string.Equals(_selectedReleaseTag, rel.TagName, StringComparison.OrdinalIgnoreCase);
                         if (isSel)
@@ -1025,7 +1040,7 @@ public sealed class SettingsView
         ImGui.Dummy(new Vector2(0, 6f));
         ThemePalette.TextWrappedColored(
             ThemePalette.TextMuted,
-            "AutoUpdater resolves https://github.com/fanswarecommunity-jpg/ORBAIM/releases/latest directly, verifies SHA256SUMS.txt, and preserves %LOCALAPPDATA%\\ORBAIM\\orbaim.db.",
+            "Stable mode checks /releases/latest and ignores -beta pre-releases; enabling Beta opts into GitHub Pre-releases. All updates verify SHA256SUMS.txt and preserve %LOCALAPPDATA%\\ORBAIM\\orbaim.db.",
             ImGui.GetCursorPosX() + boxW);
     }
 }

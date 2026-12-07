@@ -101,6 +101,7 @@ public sealed class OrbaimWindow : GameWindow
     {
         _db = db;
         _settings = _db.LoadSettings();
+        _autoUpdater.SetIncludeBetaUpdates(_settings.IncludeBetaUpdates);
         _settingsView = new SettingsView(_settings);
         _overlayCoordinator = new OverlayCoordinator(_db, _settings.Crosshair);
         RefreshCachedData();
@@ -659,7 +660,14 @@ public sealed class OrbaimWindow : GameWindow
                             onRefreshOnlineBoard: TriggerOnlineRefresh,
                             releaseCatalog: _autoUpdater.GetReleaseCatalogSnapshot(),
                             onFetchReleases: () => _autoUpdater.FetchAvailableReleasesAsync(),
-                            onInstallSpecificRelease: rel => _autoUpdater.DownloadAndLaunchSpecificReleaseAsync(rel, () => _pendingUiActions.Enqueue(ForceExitApplication)));
+                            onInstallSpecificRelease: rel => _autoUpdater.DownloadAndLaunchSpecificReleaseAsync(rel, () => _pendingUiActions.Enqueue(ForceExitApplication)),
+                            onBetaChannelChanged: enabled =>
+                            {
+                                _settings = _settings with { IncludeBetaUpdates = enabled };
+                                _db.SaveSettings(_settings);
+                                _autoUpdater.SetIncludeBetaUpdates(enabled);
+                                _autoUpdater.CheckForUpdatesAsync();
+                            });
                         break;
                 }
             }
@@ -895,6 +903,11 @@ public sealed class OrbaimWindow : GameWindow
         SetPlayInputCapture(false);
         if (section == NavSection.Settings)
             _settingsView.SyncFromSaved(_settings);
+        if (section is NavSection.Leaderboards or NavSection.Ranked &&
+            _onlineRank.GetSnapshot().State == OnlineSyncState.Idle)
+        {
+            TriggerOnlineRefresh();
+        }
     }
 
     private void EnterPlayReady(ScenarioConfig scenario)
@@ -905,6 +918,7 @@ public sealed class OrbaimWindow : GameWindow
         _lastEloOutcome = null;
         _adsController.Reset();
         _adsState = default;
+        _rawInput.Reset();
         _overlayCoordinator.SetPlayArenaActive(true);
         _engine.PreparePreview(_selectedScenario);
         SetPlayInputCapture(false);
@@ -917,6 +931,7 @@ public sealed class OrbaimWindow : GameWindow
         _lastEloOutcome = null;
         _adsController.Reset();
         _adsState = default;
+        _rawInput.Reset();
         _engine.Start(_selectedScenario);
         _hasLastMouse = false;
         SetPlayInputCapture(true);
@@ -1018,6 +1033,7 @@ public sealed class OrbaimWindow : GameWindow
     private void ApplySettings(UserSettings next, bool applyWindowGeometry, bool persist = false)
     {
         _settings = next;
+        _autoUpdater.SetIncludeBetaUpdates(next.IncludeBetaUpdates);
         _sound.SetVolume(next.MasterVolume);
         ThemePalette.ApplyStyle(next.AccentPreset);
         _overlayCoordinator.NotifyStudioCrosshairChanged(next.Crosshair);

@@ -92,7 +92,7 @@ public sealed class AntiCheatAndOnlineRankTests : IDisposable
         var injectedClicks = AntiCheatMonitor.EvaluateTelemetry(
             metrics,
             scenario,
-            new RawInputManager.InputAuthenticitySnapshot(500, 0, 40, 3),
+            new RawInputManager.InputAuthenticitySnapshot(500, 0, 20, 25),
             clockDriftRatio: 0.01,
             shotIntervalsMs: [300, 320, 310],
             reactionTimesMs: [210, 220, 200],
@@ -104,7 +104,7 @@ public sealed class AntiCheatAndOnlineRankTests : IDisposable
         var injectedMoves = AntiCheatMonitor.EvaluateTelemetry(
             metrics,
             scenario,
-            new RawInputManager.InputAuthenticitySnapshot(100, 30, 50, 0),
+            new RawInputManager.InputAuthenticitySnapshot(40, 120, 50, 0),
             clockDriftRatio: 0.01,
             shotIntervalsMs: [300, 320, 310],
             reactionTimesMs: [210, 220, 200],
@@ -154,6 +154,57 @@ public sealed class AntiCheatAndOnlineRankTests : IDisposable
     }
 
     [Fact]
+    public void AntiCheatMonitor_AllowsNormalHardwareWithMinorDriverEventsAndPausedTime()
+    {
+        var scenario = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.Gridshot);
+        var metrics = new SessionMetrics
+        {
+            ScenarioId = scenario.Id,
+            ScenarioName = scenario.Name,
+            Difficulty = scenario.Difficulty,
+            Score = 5400,
+            Hits = 52,
+            Misses = 4,
+            ElapsedSeconds = 60.0
+        };
+
+        var driverNoiseReport = AntiCheatMonitor.EvaluateTelemetry(
+            metrics,
+            scenario,
+            new RawInputManager.InputAuthenticitySnapshot(
+                HardwareMoveEvents: 500,
+                InjectedMoveEvents: 12,
+                HardwareLeftClicks: 50,
+                InjectedLeftClicks: 3),
+            clockDriftRatio: 0.06,
+            shotIntervalsMs: [260, 290, 315, 280],
+            reactionTimesMs: [205, 225, 212],
+            integrityValid: true);
+
+        Assert.Equal(AntiCheatVerdict.Clean, driverNoiseReport.Verdict);
+        Assert.Equal("Verified", driverNoiseReport.BadgeLabel);
+        Assert.True(driverNoiseReport.IsRankedEligible);
+        Assert.True(driverNoiseReport.IsOnlineEligible);
+
+        var monitor = new AntiCheatMonitor();
+        monitor.BeginSession();
+        monitor.RecordFrame(1.0);
+        monitor.SetPaused(true);
+        Thread.Sleep(60);
+        monitor.SetPaused(false);
+        monitor.RecordFrame(1.0);
+        var pausedReport = monitor.EvaluateSession(
+            metrics with { ElapsedSeconds = 2.0 },
+            scenario,
+            new RawInputManager.InputAuthenticitySnapshot(300, 0, 20, 0),
+            integrityValid: true,
+            preScannedTool: string.Empty);
+
+        Assert.Equal(AntiCheatVerdict.Clean, pausedReport.Verdict);
+        Assert.DoesNotContain("autohotkey", AntiCheatMonitor.ProhibitedProcessSignatures);
+    }
+
+    [Fact]
     public void IntegritySeal_DetectsTamperedRankedProfile()
     {
         string seal = IntegritySeal.ComputeRankedProfileSeal(2620, 2650, 48, "Archnemesis #88");
@@ -169,6 +220,7 @@ public sealed class AntiCheatAndOnlineRankTests : IDisposable
 
         var saved = new UserSettings
         {
+            IncludeBetaUpdates = true,
             SelectedMapId = "CyberRange",
             Weapon = new WeaponViewmodelSettings
             {
@@ -197,6 +249,7 @@ public sealed class AntiCheatAndOnlineRankTests : IDisposable
         repo.SaveSettings(saved);
         var loaded = repo.LoadSettings();
 
+        Assert.True(loaded.IncludeBetaUpdates);
         Assert.Equal("CyberRange", loaded.SelectedMapId);
         Assert.True(loaded.Weapon.ShowWeapon);
         Assert.Equal(TrainingWeaponKind.Sniper, loaded.Weapon.WeaponKind);
@@ -226,7 +279,7 @@ public sealed class AntiCheatAndOnlineRankTests : IDisposable
         var flaggedReport = AntiCheatMonitor.EvaluateTelemetry(
             metrics,
             gridshot,
-            new RawInputManager.InputAuthenticitySnapshot(500, 0, 50, 4),
+            new RawInputManager.InputAuthenticitySnapshot(500, 0, 20, 20),
             clockDriftRatio: 0.0,
             shotIntervalsMs: [],
             reactionTimesMs: [],
@@ -271,7 +324,7 @@ public sealed class AntiCheatAndOnlineRankTests : IDisposable
             new RankedProfile { Elo = 4000, PeakElo = 4000, MatchesPlayed = 99, RankLabel = "Archnemesis #1" },
             avgAccuracy: 97.5,
             report: clean,
-            appVersion: "1.0.3");
+            appVersion: "1.0.5");
 
         Assert.Equal(100, board.Count);
         Assert.Equal(1, standing);
@@ -279,6 +332,51 @@ public sealed class AntiCheatAndOnlineRankTests : IDisposable
         Assert.Equal("LocalChampion", board[0].PlayerHandle);
         Assert.True(board[0].IsLocalPlayer);
         Assert.Equal(100, board[^1].Standing);
+    }
+
+    [Fact]
+    public void OnlineLeaderboardLogic_ParsesAndVerifiesGitHubIssueClaims()
+    {
+        var clean = AntiCheatMonitor.CreateCleanBaseline(integrityValid: true);
+        var validProfile = new RankedProfile
+        {
+            Elo = 2940,
+            PeakElo = 3010,
+            MatchesPlayed = 55,
+            RankLabel = "Archnemesis #56"
+        };
+
+        string validClaimJson = OnlineLeaderboardLogic.BuildSignedClaimPayload(
+            "ValidAce",
+            validProfile,
+            avgAccuracy: 94.37,
+            clean,
+            appVersion: "1.0.5");
+
+        string tamperedClaimJson = validClaimJson.Replace("\"elo\": 2940", "\"elo\": 4999");
+
+        string issuesApiPayload = System.Text.Json.JsonSerializer.Serialize(new object[]
+        {
+            new
+            {
+                title = "[Archnemesis Top 100] ValidAce (2940 ELO)",
+                body = $"```json\n{validClaimJson}\n```"
+            },
+            new
+            {
+                title = "[Archnemesis Top 100] CheaterTampered (4999 ELO)",
+                body = $"```json\n{tamperedClaimJson}\n```"
+            }
+        });
+
+        var parsed = OnlineLeaderboardLogic.ParseGitHubIssueClaims(issuesApiPayload);
+        Assert.Single(parsed);
+        Assert.Equal("ValidAce", parsed[0].PlayerHandle);
+        Assert.Equal(2940, parsed[0].Elo);
+        Assert.Equal(1, parsed[0].Standing);
+
+        Assert.True(OnlineLeaderboardLogic.IsReadOnlySnapshotUrl(OnlineLeaderboardLogic.DefaultSnapshotUrl));
+        Assert.False(OnlineLeaderboardLogic.IsReadOnlySnapshotUrl("https://api.example.com/leaderboard/submit"));
     }
 
     [Fact]

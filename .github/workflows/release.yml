@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Version tag to build and publish (e.g. v1.0.4-beta)"
+        description: "Version tag to build and publish (e.g. v1.0.5 or v1.0.6-beta)"
         required: false
-        default: "v1.0.4-beta"
+        default: "v1.0.5"
         type: string
 
 permissions:
@@ -38,16 +38,18 @@ jobs:
         shell: pwsh
         run: |
           $rawTag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
-          if ([string]::IsNullOrWhiteSpace($rawTag)) { $rawTag = "v1.0.4-beta" }
+          if ([string]::IsNullOrWhiteSpace($rawTag)) { $rawTag = "v1.0.5" }
           $rawTag = $rawTag.Trim()
           if ($rawTag -notmatch '^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$') {
             throw "Invalid release tag '$rawTag'. Expected semantic version format vX.Y.Z or vX.Y.Z-prerelease."
           }
           $semver = $Matches[1]
           $tag = "v$semver"
+          $isPrerelease = if ($semver -match '-') { 'true' } else { 'false' }
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "semver=$semver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          Write-Host "Resolved release tag=$tag semver=$semver"
+          "is_prerelease=$isPrerelease" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Resolved release tag=$tag semver=$semver prerelease=$isPrerelease"
 
       - name: Ensure Inno Setup 6 is installed
         id: inno
@@ -102,7 +104,7 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           name: ORBAIM ${{ steps.version.outputs.tag }}
           draft: false
-          prerelease: false
+          prerelease: ${{ steps.version.outputs.is_prerelease == 'true' }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |

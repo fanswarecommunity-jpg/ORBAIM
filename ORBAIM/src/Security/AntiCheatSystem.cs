@@ -97,6 +97,30 @@ public static class IntegritySeal
         return Sha256Hex(payload)[..24];
     }
 
+    public static bool VerifyOnlineSubmissionProof(
+        string playerHandle,
+        int elo,
+        int peakElo,
+        int matchesPlayed,
+        double avgAccuracy,
+        string appVersion,
+        string antiCheatBadge,
+        string? storedProof)
+    {
+        if (string.IsNullOrWhiteSpace(storedProof))
+            return false;
+
+        string expected = ComputeOnlineSubmissionProof(
+            playerHandle,
+            elo,
+            peakElo,
+            matchesPlayed,
+            avgAccuracy,
+            appVersion,
+            antiCheatBadge);
+        return string.Equals(expected, storedProof.Trim(), StringComparison.OrdinalIgnoreCase);
+    }
+
     private static string Sha256Hex(string input)
     {
         byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(input));
@@ -117,17 +141,16 @@ public sealed class AntiCheatMonitor
         "x64dbg",
         "x32dbg",
         "ollydbg",
-        "artmoney",
-        "processhacker",
-        "systeminformer",
-        "reclass",
-        "wemod",
-        "autohotkey",
-        "tinytask"
+        "artmoney"
     ];
 
     private long _sessionStartStopwatchTicks;
     private long _sessionStartWallTickMs;
+    private bool _isPaused;
+    private long _pauseStartStopwatchTicks;
+    private long _pauseStartWallTickMs;
+    private long _pausedStopwatchTicks;
+    private long _pausedWallTickMs;
     private double _simulatedElapsedSeconds;
     private readonly List<double> _shotIntervalsMs = new(256);
     private readonly List<double> _reactionTimesMs = new(256);
@@ -153,6 +176,11 @@ public sealed class AntiCheatMonitor
     {
         _sessionStartStopwatchTicks = Stopwatch.GetTimestamp();
         _sessionStartWallTickMs = Environment.TickCount64;
+        _isPaused = false;
+        _pauseStartStopwatchTicks = 0;
+        _pauseStartWallTickMs = 0;
+        _pausedStopwatchTicks = 0;
+        _pausedWallTickMs = 0;
         _simulatedElapsedSeconds = 0;
         _shotIntervalsMs.Clear();
         _reactionTimesMs.Clear();
@@ -166,9 +194,25 @@ public sealed class AntiCheatMonitor
         });
     }
 
+    public void SetPaused(bool paused)
+    {
+        if (paused && !_isPaused)
+        {
+            _isPaused = true;
+            _pauseStartStopwatchTicks = Stopwatch.GetTimestamp();
+            _pauseStartWallTickMs = Environment.TickCount64;
+        }
+        else if (!paused && _isPaused)
+        {
+            _pausedStopwatchTicks += Math.Max(0L, Stopwatch.GetTimestamp() - _pauseStartStopwatchTicks);
+            _pausedWallTickMs += Math.Max(0L, Environment.TickCount64 - _pauseStartWallTickMs);
+            _isPaused = false;
+        }
+    }
+
     public void RecordFrame(double deltaSeconds)
     {
-        if (deltaSeconds > 0)
+        if (deltaSeconds > 0 && !_isPaused)
             _simulatedElapsedSeconds += deltaSeconds;
     }
 
@@ -194,11 +238,14 @@ public sealed class AntiCheatMonitor
         bool integrityValid,
         string? preScannedTool = null)
     {
+        if (_isPaused)
+            SetPaused(false);
+
         double wallElapsedSec = _sessionStartWallTickMs > 0
-            ? Math.Max(0.1, (Environment.TickCount64 - _sessionStartWallTickMs) / 1000.0)
+            ? Math.Max(0.1, (Environment.TickCount64 - _sessionStartWallTickMs - _pausedWallTickMs) / 1000.0)
             : metrics.ElapsedSeconds;
         double qpcElapsedSec = _sessionStartStopwatchTicks > 0
-            ? Math.Max(0.1, (double)(Stopwatch.GetTimestamp() - _sessionStartStopwatchTicks) / Stopwatch.Frequency)
+            ? Math.Max(0.1, (double)Math.Max(1L, Stopwatch.GetTimestamp() - _sessionStartStopwatchTicks - _pausedStopwatchTicks) / Stopwatch.Frequency)
             : metrics.ElapsedSeconds;
 
         double simElapsed = _simulatedElapsedSeconds > 0.5 ? _simulatedElapsedSeconds : metrics.ElapsedSeconds;
@@ -222,7 +269,7 @@ public sealed class AntiCheatMonitor
 
     public static double ComputeClockDriftRatio(double simulatedSeconds, double wallSeconds, double qpcSeconds)
     {
-        if (wallSeconds < 5.0 || qpcSeconds < 5.0 || simulatedSeconds < 1.0)
+        if (wallSeconds < 8.0 || qpcSeconds < 8.0 || simulatedSeconds < 5.0)
             return 0.0;
 
         double reference = Math.Max(wallSeconds, qpcSeconds);
@@ -268,18 +315,20 @@ public sealed class AntiCheatMonitor
             flagged = true;
         }
 
-        // 3. Synthetic / Injected Raw Input clicks or aimbot movement
-        if (inputSnap.InjectedLeftClicks >= 2)
+        // 3. Synthetic / Injected Raw Input clicks or aimbot movement (tolerant of OS/touchpad/driver zero-handle events)
+        double injectedClickRatio = totalClicks > 0 ? (double)inputSnap.InjectedLeftClicks / totalClicks : 0.0;
+        if (inputSnap.InjectedLeftClicks >= 8 && (inputSnap.HardwareLeftClicks == 0 || injectedClickRatio >= 0.35))
         {
             flags.Add($"Synthetic mouse click injection detected ({inputSnap.InjectedLeftClicks} events)");
             flagged = true;
         }
-        else if (inputSnap.InjectedMoveEvents >= 12 && hwRatio < 0.85)
+        else if (inputSnap.InjectedMoveEvents >= 40 && hwRatio < 0.65)
         {
             flags.Add($"External software cursor injection ({100.0 * (1.0 - hwRatio):F0}% non-hardware)");
             flagged = true;
         }
-        else if (injectedTotal >= 3)
+        else if ((inputSnap.InjectedLeftClicks >= 5 && injectedClickRatio >= 0.25) ||
+                 (inputSnap.InjectedMoveEvents >= 25 && hwRatio < 0.75))
         {
             flags.Add($"Minor synthetic input activity ({injectedTotal} events)");
             suspicious = true;
@@ -291,17 +340,17 @@ public sealed class AntiCheatMonitor
             flags.Add($"Speedhack / clock dilation detected ({clockDriftRatio * 100.0:F0}% drift)");
             flagged = true;
         }
-        else if (clockDriftRatio >= 0.14)
+        else if (clockDriftRatio >= 0.16)
         {
             flags.Add($"Elevated frame clock drift ({clockDriftRatio * 100.0:F0}%)");
             suspicious = true;
         }
 
         // 5. Inhuman auto-clicker / triggerbot telemetry check
-        if (!scenario.IsTrackingMode && shotIntervalsMs.Count >= 12)
+        if (!scenario.IsTrackingMode && shotIntervalsMs.Count >= 16)
         {
             double avgInterval = shotIntervalsMs.Average();
-            if (avgInterval < 36.0) // > 27.7 CPS sustained single-click firing
+            if (avgInterval < 28.0) // > 35.7 CPS sustained single-click firing
             {
                 flags.Add($"Macro / autoclicker cadence ({1000.0 / avgInterval:F1} CPS)");
                 flagged = true;

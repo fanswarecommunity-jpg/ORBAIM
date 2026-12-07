@@ -102,10 +102,16 @@ public sealed class RawInputManager : IDisposable
     public void SetCaptureEnabled(bool enabled)
     {
         _captureEnabled = enabled;
-        if (!enabled)
-        {
-            Reset();
-        }
+        Interlocked.Exchange(ref _accumulatedDeltaX, 0);
+        Interlocked.Exchange(ref _accumulatedDeltaY, 0);
+        _leftButtonDown = false;
+        _leftJustPressed = false;
+        _rightButtonDown = false;
+        _rightJustPressed = false;
+        _xButton1Down = false;
+        _xButton1JustPressed = false;
+        _xButton2Down = false;
+        _xButton2JustPressed = false;
     }
 
     public bool Register(IntPtr windowHandle)
