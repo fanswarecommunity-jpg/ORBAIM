@@ -75,6 +75,12 @@ public enum TrainingWeaponKind
     Shotgun = 5
 }
 
+public enum SessionPlayMode
+{
+    Ranked = 0,
+    Normal = 1
+}
+
 public sealed record WeaponViewmodelSettings
 {
     public bool ShowWeapon { get; init; } = true;
@@ -134,6 +140,7 @@ public sealed record UserSettings
     public bool AutoCheckForUpdates { get; init; } = true;
     public bool IncludeBetaUpdates { get; init; } = false;
     public string SelectedMapId { get; init; } = "Auto";
+    public SessionPlayMode PlayMode { get; init; } = SessionPlayMode.Ranked;
     public CrosshairSettings Crosshair { get; init; } = new();
     public AdsSettings Ads { get; init; } = new();
     public WeaponViewmodelSettings Weapon { get; init; } = new();
@@ -160,7 +167,8 @@ public sealed record TrainingSessionRecord(
     int EloAfter = 0,
     int EloDelta = 0,
     string RankLabel = "No Rank",
-    string AntiCheatStatus = "Verified");
+    string AntiCheatStatus = "Verified",
+    string PlayMode = "Ranked");
 
 public sealed record ScenarioBestSummary(
     string ScenarioId,

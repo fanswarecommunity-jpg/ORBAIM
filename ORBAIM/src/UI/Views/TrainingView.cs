@@ -21,7 +21,11 @@ public sealed class TrainingView
         IReadOnlyList<ScenarioBestSummary> scenarioBests,
         Action<ScenarioConfig> onLaunchScenario,
         string selectedMapId = "Auto",
-        Action<string>? onMapChanged = null)
+        Action<string>? onMapChanged = null,
+        WeaponViewmodelSettings? weaponSettings = null,
+        Action<WeaponViewmodelSettings>? onWeaponChanged = null,
+        SessionPlayMode playMode = SessionPlayMode.Ranked,
+        Action<SessionPlayMode>? onPlayModeChanged = null)
     {
         float availW = ImGui.GetContentRegionAvail().X;
         var accent = ThemePalette.AccentPrimary(accentPreset);
@@ -278,6 +282,34 @@ public sealed class TrainingView
             }
             ImGui.SetCursorPosX(ctrlStartX);
             ThemePalette.TextColored(ThemePalette.TextMuted, ThemePalette.TrimToWidth($"Env: {resolvedMap.Name} · Auto Wpn: {WeaponCatalog.GetDisplayName(selectedScenario.PreferredWeapon)}", ctrlW));
+
+            // Pre-game Weapon Loadout Selector
+            var curWeapon = weaponSettings ?? new WeaponViewmodelSettings();
+            int wpnIdx = WeaponCatalog.GetChoiceIndex(curWeapon);
+            DrawFormLabel("Weapon Loadout");
+            ImGui.SetNextItemWidth(ctrlW);
+            if (ImGui.Combo("##WeaponLoadout", ref wpnIdx, WeaponCatalog.ChoiceLabels, WeaponCatalog.ChoiceLabels.Length))
+            {
+                onWeaponChanged?.Invoke(WeaponCatalog.ApplyChoiceIndex(curWeapon, wpnIdx));
+            }
+
+            // Pre-game Match Mode (Ranked vs Normal)
+            DrawFormLabel("Match Mode");
+            float modeBtnW = MathF.Floor((ctrlW - 6f) * 0.5f);
+            bool isRanked = playMode == SessionPlayMode.Ranked;
+            if (isRanked
+                    ? ThemePalette.PrimaryButton("Ranked (ELO)##tr_ranked", accentPreset, new Vector2(modeBtnW, 28f))
+                    : ThemePalette.SecondaryButton("Ranked (ELO)##tr_ranked", new Vector2(modeBtnW, 28f)))
+            {
+                onPlayModeChanged?.Invoke(SessionPlayMode.Ranked);
+            }
+            ImGui.SameLine(0f, 6f);
+            if (!isRanked
+                    ? ThemePalette.PrimaryButton("Normal##tr_normal", accentPreset, new Vector2(ctrlW - modeBtnW - 6f, 28f))
+                    : ThemePalette.SecondaryButton("Normal##tr_normal", new Vector2(ctrlW - modeBtnW - 6f, 28f)))
+            {
+                onPlayModeChanged?.Invoke(SessionPlayMode.Normal);
+            }
             ImGui.Dummy(new Vector2(0, 2f));
 
             int dur = selectedScenario.DurationSeconds;
@@ -358,7 +390,8 @@ public sealed class TrainingView
 
             ImGui.Dummy(new Vector2(0, 8f));
             ImGui.SetCursorPosX(inspPad);
-            if (ThemePalette.PrimaryButton($"Launch {selectedScenario.Name}", accentPreset, new Vector2(inspInnerW, 40f)))
+            string modeTag = playMode == SessionPlayMode.Ranked ? "Ranked" : "Normal";
+            if (ThemePalette.PrimaryButton($"Launch {selectedScenario.Name} ({modeTag})", accentPreset, new Vector2(inspInnerW, 40f)))
             {
                 onLaunchScenario(selectedScenario);
             }

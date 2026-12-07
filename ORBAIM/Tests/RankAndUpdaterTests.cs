@@ -197,4 +197,49 @@ public sealed class RankAndUpdaterTests
         Assert.Equal(19, RankBadgeAtlasLayout.GetSlotIndex(RankTier.Nemesis));
         Assert.Equal(20, RankBadgeAtlasLayout.GetSlotIndex(RankTier.Archnemesis));
     }
+
+    [Fact]
+    public void UpdateManifestLogic_ParsesReleasesAtomAndExpandedAssetsExcludingMobileTags()
+    {
+        const string atomXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <entry>
+                <id>tag:github.com,2008:Repository/1/v1.0.5-beta</id>
+                <updated>2026-12-07T09:00:00Z</updated>
+                <link rel="alternate" type="text/html" href="https://github.com/fanswarecommunity-jpg/ORBAIM/releases/tag/v1.0.5-beta"/>
+                <title>ORBAIM v1.0.5-beta</title>
+              </entry>
+              <entry>
+                <id>tag:github.com,2008:Repository/1/ORBAIMobile-1.0.0-beta</id>
+                <updated>2026-12-07T09:05:00Z</updated>
+                <link rel="alternate" type="text/html" href="https://github.com/fanswarecommunity-jpg/ORBAIM/releases/tag/ORBAIMobile-1.0.0-beta"/>
+                <title>ORBAIMobile 1.0.0-beta</title>
+              </entry>
+              <entry>
+                <id>tag:github.com,2008:Repository/1/v1.0.5</id>
+                <updated>2026-12-06T09:00:00Z</updated>
+                <link rel="alternate" type="text/html" href="https://github.com/fanswarecommunity-jpg/ORBAIM/releases/tag/v1.0.5"/>
+                <title>ORBAIM v1.0.5</title>
+              </entry>
+            </feed>
+            """;
+
+        var parsed = UpdateManifestLogic.ParseReleasesAtom(atomXml);
+        Assert.Equal(2, parsed.Count);
+        Assert.DoesNotContain(parsed, r => r.TagName.StartsWith("ORBAIMobile", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("v1.0.5", parsed[0].TagName);
+        Assert.False(parsed[0].IsPrerelease);
+        Assert.Equal("v1.0.5-beta", parsed[1].TagName);
+        Assert.True(parsed[1].IsPrerelease);
+
+        const string expandedHtml = """
+            <a href="/fanswarecommunity-jpg/ORBAIM/releases/download/v1.0.5-beta/ORBAIM-Setup-v1.0.5-beta.exe">Setup</a>
+            <a href="/fanswarecommunity-jpg/ORBAIM/releases/download/v1.0.5-beta/SHA256SUMS.txt">Sums</a>
+            """;
+        Assert.True(UpdateManifestLogic.TryParseExpandedAssetsHtml(expandedHtml, "v1.0.5-beta", out string exeName, out string exeUrl, out string shaUrl));
+        Assert.Equal("ORBAIM-Setup-v1.0.5-beta.exe", exeName);
+        Assert.Contains("ORBAIM-Setup-v1.0.5-beta.exe", exeUrl);
+        Assert.EndsWith("SHA256SUMS.txt", shaUrl);
+    }
 }

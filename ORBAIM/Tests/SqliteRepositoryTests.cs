@@ -160,6 +160,13 @@ public sealed class SqliteRepositoryTests : IDisposable
         Assert.Equal(0, reset.Elo);
         Assert.Equal(0, reset.MatchesPlayed);
         Assert.Equal("No Rank", reset.RankLabel);
+
+        // Normal (Unranked) session must preserve Ranked ELO & match count at 0
+        var (_, normalOutcome) = repo.SaveSessionWithRank(metrics, sniper, acReport: null, playMode: SessionPlayMode.Normal);
+        Assert.False(normalOutcome.Applied);
+        Assert.Equal(0, normalOutcome.EloDelta);
+        Assert.Equal(0, repo.GetRankedProfile().MatchesPlayed);
+        Assert.Equal("Normal", repo.GetSessions(limit: 5)[0].PlayMode);
     }
 
     public void Dispose()

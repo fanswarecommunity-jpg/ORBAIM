@@ -432,4 +432,32 @@ public sealed class AntiCheatAndOnlineRankTests : IDisposable
         Assert.Equal(TrainingWeaponKind.Sniper, WeaponCatalog.ResolveForScenario(gridshot, manualSettings));
         Assert.Equal(TrainingWeaponKind.None, WeaponCatalog.ResolveForScenario(combat, hiddenSettings));
     }
+
+    [Fact]
+    public void OnlineLeaderboardLogic_ParsesGitHubIssueHtmlFallbackWhenRateLimited()
+    {
+        const string searchHtml = """
+            <div>
+              <a href="/fanswarecommunity-jpg/ORBAIM/issues/42">[Archnemesis Top 100] ApexRunner</a>
+              <a href="/fanswarecommunity-jpg/ORBAIM/issues/42#issue-comment">Duplicate link</a>
+              <a href="/fanswarecommunity-jpg/ORBAIM/issues/57">[Archnemesis Top 100] Zenith</a>
+            </div>
+            """;
+
+        var urls = OnlineLeaderboardLogic.ParseGitHubIssueUrlsFromSearchHtml(searchHtml, "fanswarecommunity-jpg", "ORBAIM");
+        Assert.Equal(2, urls.Count);
+        Assert.Equal("https://github.com/fanswarecommunity-jpg/ORBAIM/issues/42", urls[0]);
+        Assert.Equal("https://github.com/fanswarecommunity-jpg/ORBAIM/issues/57", urls[1]);
+
+        var clean = AntiCheatMonitor.CreateCleanBaseline(integrityValid: true);
+        var profile = new RankedProfile { Elo = 2780, PeakElo = 2810, MatchesPlayed = 44, RankLabel = "Archnemesis #72" };
+        string claimJson = OnlineLeaderboardLogic.BuildSignedClaimPayload("ApexRunner", profile, 93.4, clean, "1.0.5-beta");
+        string issueHtml = $"<html><body><pre class=\"notranslate\"><code>{System.Net.WebUtility.HtmlEncode(claimJson)}</code></pre></body></html>";
+
+        var parsed = OnlineLeaderboardLogic.ParseGitHubIssueClaimFromHtml(issueHtml);
+        Assert.NotNull(parsed);
+        Assert.Equal("ApexRunner", parsed!.PlayerHandle);
+        Assert.Equal(2780, parsed.Elo);
+        Assert.Equal("Verified", parsed.AntiCheatBadge);
+    }
 }

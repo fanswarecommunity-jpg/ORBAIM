@@ -217,4 +217,28 @@ public sealed class TrainingEngineTests
         double cm360 = MouseSensitivityConverter.ComputeCmPer360(sensitivity: 1.0, dpi: 800);
         Assert.Equal(51.95, cm360);
     }
+
+    [Fact]
+    public void TacticalSlideCombat_RespectsMapObstaclesAndAllFourPerimeterWalls()
+    {
+        foreach (ArenaMapId mapId in Enum.GetValues<ArenaMapId>())
+        {
+            var combatObstacles = ArenaCoverLayout.GetObstaclesForMap(mapId, isCombatMode: true);
+            Assert.True(combatObstacles.Count > ArenaCoverLayout.CombatCover.Count);
+        }
+
+        var engine = new TrainingEngine();
+        var combat = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.TacticalSlideCombat);
+        engine.Start(combat, ArenaMapId.NocturneTokyo);
+
+        // Drive player straight forward (-Z) into the arena for several seconds:
+        // must stop against the center_crate obstacle or negative-Z perimeter curb rather than escaping.
+        var fwdMove = new MoveInputState(true, false, false, false, false, false, false, MoveSpeed: 12f);
+        for (int i = 0; i < 180; i++)
+            engine.Update(0.03f, 0, 0, false, false, fwdMove);
+
+        Assert.True(engine.PlayerPosition.Z >= ArenaCoverLayout.ArenaMinZ + TrainingEngine.PlayerRadius - 0.01f);
+        // Center crate occupies z = [-12.2, -10.8] and x = [-1.3, 1.3], so moving along x=0 must stop in front of z = -10.8 + PlayerRadius
+        Assert.True(engine.PlayerPosition.Z >= -10.85f);
+    }
 }

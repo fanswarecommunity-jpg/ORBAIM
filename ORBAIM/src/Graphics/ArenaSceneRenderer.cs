@@ -134,11 +134,8 @@ public sealed class ArenaSceneRenderer : IDisposable
         _targetShader.SetVector3("uFogColor", map.FogColor);
         _targetShader.SetFloat("uAmbientStrength", map.AmbientStrength);
 
-        if (!string.Equals(graphicsQuality, "Low", StringComparison.OrdinalIgnoreCase))
-        {
-            bool isHigh = string.Equals(graphicsQuality, "High", StringComparison.OrdinalIgnoreCase);
-            RenderMapEnvironment(map, gridAccent, isHigh, engine.ActiveConfig.IsMovementCombatMode);
-        }
+        bool isHigh = string.Equals(graphicsQuality, "High", StringComparison.OrdinalIgnoreCase);
+        RenderMapEnvironment(map, gridAccent, isHigh, engine.ActiveConfig.IsMovementCombatMode);
 
         if (engine.ActiveConfig.IsMovementCombatMode)
         {
@@ -253,11 +250,12 @@ public sealed class ArenaSceneRenderer : IDisposable
                 0.35f);
         }
 
-        // Low glowing arena perimeter curb (shows combat boundary clearly in all 4 directions)
+        // Low glowing arena perimeter curbs on all 4 sides (matches physical collision boundary 1:1)
         float midX = (ArenaCoverLayout.ArenaMinX + ArenaCoverLayout.ArenaMaxX) * 0.5f;
         float midZ = (ArenaCoverLayout.ArenaMinZ + ArenaCoverLayout.ArenaMaxZ) * 0.5f;
         float spanX = ArenaCoverLayout.ArenaMaxX - ArenaCoverLayout.ArenaMinX;
         float spanZ = ArenaCoverLayout.ArenaMaxZ - ArenaCoverLayout.ArenaMinZ;
+        DrawBoxPart(new Vector3(midX, 0.25f, ArenaCoverLayout.ArenaMinZ), new Vector3(spanX, 0.5f, 0.3f), map.WallColor, gridAccent * 0.65f);
         DrawBoxPart(new Vector3(midX, 0.25f, ArenaCoverLayout.ArenaMaxZ), new Vector3(spanX, 0.5f, 0.3f), map.WallColor, gridAccent * 0.55f);
         DrawBoxPart(new Vector3(ArenaCoverLayout.ArenaMinX, 0.25f, midZ), new Vector3(0.3f, 0.5f, spanZ), map.WallColor, gridAccent * 0.55f);
         DrawBoxPart(new Vector3(ArenaCoverLayout.ArenaMaxX, 0.25f, midZ), new Vector3(0.3f, 0.5f, spanZ), map.WallColor, gridAccent * 0.55f);
@@ -275,11 +273,8 @@ public sealed class ArenaSceneRenderer : IDisposable
                 {
                     DrawBoxPart(new Vector3(side * 12.8f, 4.3f, -15.0f), new Vector3(1.1f, 8.6f, 1.6f), map.WallColor, gridAccent * 0.3f);
                     DrawBoxPart(new Vector3(side * 12.8f, 4.3f, -24.0f), new Vector3(1.1f, 8.6f, 1.6f), map.WallColor, gridAccent * 0.3f);
-                    if (!isCombatArena)
-                    {
-                        DrawBoxPart(new Vector3(side * 11.4f, 0.9f, -9.0f), new Vector3(1.8f, 1.8f, 3.2f), map.WallColor * 1.15f, gridAccent * 0.2f);
-                        DrawBoxPart(new Vector3(side * 12.2f, 0.7f, -19.5f), new Vector3(1.5f, 1.4f, 2.0f), map.WallColor * 1.25f, gridAccent * 0.2f);
-                    }
+                    DrawBoxPart(new Vector3(side * 11.4f, 0.9f, -9.0f), new Vector3(1.8f, 1.8f, 3.2f), map.WallColor * 1.15f, gridAccent * 0.2f);
+                    DrawBoxPart(new Vector3(side * 12.2f, 0.7f, -19.5f), new Vector3(1.5f, 1.4f, 2.0f), map.WallColor * 1.25f, gridAccent * 0.2f);
                     if (isHigh)
                     {
                         DrawBoxPart(new Vector3(side * 12.1f, 4.3f, -15.0f), new Vector3(0.08f, 7.2f, 0.15f), new Vector3(0.8f, 0.95f, 1f), gridAccent, 0.7f);
@@ -402,13 +397,15 @@ public sealed class ArenaSceneRenderer : IDisposable
                 break;
 
             case ArenaMapId.NocturneTokyo:
-                // Rooftop neon parapet, dual cyan/magenta vertical signs & dark cityscape skyline towers
+                // Rooftop neon parapet, dual cyan/magenta vertical signs, collidable HVAC blocks & cityscape skyline towers
                 DrawBoxPart(new Vector3(0f, 0.7f, -28.5f), new Vector3(34f, 1.4f, 0.7f), map.WallColor, gridAccent * 0.4f);
                 DrawBoxPart(new Vector3(0f, 1.55f, -28.5f), new Vector3(34f, 0.12f, 0.18f), new Vector3(0.35f, 0.95f, 1f), new Vector3(0.28f, 0.88f, 1f), 0.78f);
                 for (int side = -1; side <= 1; side += 2)
                 {
                     Vector3 neonCol = side < 0 ? new Vector3(0.95f, 0.28f, 0.85f) : new Vector3(0.24f, 0.88f, 1.0f);
                     DrawBoxPart(new Vector3(side * 14.0f, 4.6f, -16f), new Vector3(1.1f, 9.2f, 1.1f), map.WallColor, neonCol * 0.45f);
+                    DrawBoxPart(new Vector3(side * 13.4f, 0.85f, -4.0f), new Vector3(1.4f, 1.7f, 2.7f), map.WallColor * 1.15f, neonCol * 0.28f);
+                    DrawBoxPart(new Vector3(side * 13.4f, 1.73f, -4.0f), new Vector3(1.25f, 0.06f, 2.45f), neonCol, neonCol * 1.2f, 0.35f);
                     DrawBoxPart(new Vector3(side * 12.0f, 7.5f, -33.5f), new Vector3(3.4f, 15f, 3.4f), map.WallColor * 0.85f, neonCol * 0.35f);
                     DrawBoxPart(new Vector3(side * 5.2f, 9.0f, -35.5f), new Vector3(2.8f, 18f, 2.8f), map.WallColor * 0.75f, gridAccent * 0.30f);
                     if (isHigh)

@@ -1,0 +1,128 @@
+name: Build & Release ORBAIMobile Android APK
+
+on:
+  push:
+    tags:
+      - 'ORBAIMobile-*.*.*'
+      - 'ORBAIMobile-*.*.*-*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Mobile Release tag/version (e.g. ORBAIMobile-1.0.0-beta or ORBAIMobile-1.0.0)'
+        required: true
+        default: 'ORBAIMobile-1.0.0-beta'
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-apk:
+    name: Build & Release ORBAIMobile APK (${{ github.ref_name }})
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine Mobile Version & Pre-release Flag
+        id: version
+        shell: bash
+        run: |
+          raw="${{ github.event.inputs.version || github.ref_name }}"
+          semver="${raw#ORBAIMobile-}"
+          tag="ORBAIMobile-${semver}"
+          core="${semver%%-*}"
+          IFS='.' read -r maj min pat <<< "$core"
+          app_ver="$(( ${maj:-1} * 10000 + ${min:-0} * 100 + ${pat:-0} ))"
+          if [[ "$semver" == *-* ]]; then
+            is_pre="true"
+          else
+            is_pre="false"
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "semver=${semver}" >> "$GITHUB_OUTPUT"
+          echo "core=${core}" >> "$GITHUB_OUTPUT"
+          echo "app_ver=${app_ver}" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${is_pre}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install .NET Android Workload
+        run: dotnet workload install android
+
+      - name: Restore ORBAIMobile
+        run: dotnet restore ORBAIMobile/ORBAIMobile.csproj
+
+      - name: Prepare Android Signing Keystore
+        shell: bash
+        run: |
+          mkdir -p .keystore
+          if [ -n "${{ secrets.ORBAIM_ANDROID_KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.ORBAIM_ANDROID_KEYSTORE_BASE64 }}" | base64 -d > .keystore/orbaim.keystore
+          else
+            keytool -genkeypair -v \
+              -keystore .keystore/orbaim.keystore \
+              -storepass "orbaim_release_store_2026" \
+              -keypass "orbaim_release_store_2026" \
+              -alias "orbaim_release" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=ORBAIMobile, O=ORBAIM, C=US"
+          fi
+
+      - name: Publish Signed Release APK
+        shell: bash
+        env:
+          KEY_PASS: ${{ secrets.ORBAIM_ANDROID_KEYSTORE_PASS || 'orbaim_release_store_2026' }}
+          KEY_ALIAS: ${{ secrets.ORBAIM_ANDROID_KEY_ALIAS || 'orbaim_release' }}
+        run: |
+          dotnet publish ORBAIMobile/ORBAIMobile.csproj \
+            -c Release \
+            -f net10.0-android \
+            -p:ApplicationDisplayVersion="${{ steps.version.outputs.semver }}" \
+            -p:ApplicationVersion="${{ steps.version.outputs.app_ver }}" \
+            -p:Version="${{ steps.version.outputs.semver }}" \
+            -p:AssemblyVersion="${{ steps.version.outputs.core }}.0" \
+            -p:FileVersion="${{ steps.version.outputs.core }}.0" \
+            -p:AndroidKeyStore=true \
+            -p:AndroidSigningKeyStore="$(pwd)/.keystore/orbaim.keystore" \
+            -p:AndroidSigningKeyAlias="${KEY_ALIAS}" \
+            -p:AndroidSigningKeyPass="${KEY_PASS}" \
+            -p:AndroidSigningStorePass="${KEY_PASS}"
+
+      - name: Package APK & SHA-256 Checksum
+        id: pkg
+        shell: bash
+        run: |
+          mkdir -p Releases
+          signed_apk=$(find ORBAIMobile/bin/Release -name "*-Signed.apk" | head -n 1 || true)
+          if [ -z "$signed_apk" ]; then
+            signed_apk=$(find ORBAIMobile/bin/Release -name "*.apk" | head -n 1 || true)
+          fi
+          if [ -z "$signed_apk" ]; then
+            echo "No APK output produced!" >&2
+            exit 1
+          fi
+          out_name="ORBAIMobile-${{ steps.version.outputs.semver }}.apk"
+          cp "$signed_apk" "Releases/${out_name}"
+          (cd Releases && sha256sum "${out_name}" > SHA256SUMS-Android.txt)
+          cat Releases/SHA256SUMS-Android.txt
+
+      - name: Create & Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: ORBAIMobile ${{ steps.version.outputs.semver }}
+          prerelease: ${{ steps.version.outputs.is_prerelease == 'true' }}
+          generate_release_notes: true
+          files: |
+            Releases/ORBAIMobile-${{ steps.version.outputs.semver }}.apk
+            Releases/SHA256SUMS-Android.txt

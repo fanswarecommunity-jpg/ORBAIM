@@ -69,6 +69,7 @@ public sealed class TrainingEngine
     public IReadOnlyList<EnemyProjectile> EnemyProjectiles => _enemyProjectiles;
     public IReadOnlyList<SparkParticle> Sparks => _sparks;
     public ScenarioConfig ActiveConfig => _config;
+    public ArenaMapId ActiveMapId { get; private set; } = ArenaMapId.ObsidianGrid;
     public SessionMetrics Metrics { get; } = new();
     public bool IsRunning { get; private set; }
     public bool IsPaused { get; private set; }
@@ -121,9 +122,19 @@ public sealed class TrainingEngine
 
     public Vector3 GetCameraPosition() => PlayerPosition;
 
-    public void Start(ScenarioConfig config)
+    public void SetActiveMap(ArenaMapId mapId)
+    {
+        ActiveMapId = mapId;
+        if (_config.IsMovementCombatMode)
+        {
+            PlayerPosition = ResolveCircleArenaCollision(PlayerPosition, PlayerRadius);
+        }
+    }
+
+    public void Start(ScenarioConfig config, ArenaMapId? mapId = null)
     {
         _config = config;
+        ActiveMapId = mapId ?? ArenaMapCatalog.ResolveForScenario(config, null).Id;
         ClearActiveTargets();
         foreach (var s in _sparks) s.Active = false;
         foreach (var p in _enemyProjectiles) p.Active = false;
@@ -137,7 +148,7 @@ public sealed class TrainingEngine
         YawRadians = 0f;
         PitchRadians = 0f;
 
-        PlayerPosition = new Vector3(0f, StandEyeHeight, 0f);
+        PlayerPosition = ResolveCircleArenaCollision(new Vector3(0f, StandEyeHeight, 0f), PlayerRadius);
         _playerHorizontalVel = Vector3.Zero;
         _slideDir = Vector3.Zero;
         _eyeHeight = StandEyeHeight;
@@ -186,9 +197,9 @@ public sealed class TrainingEngine
         }
     }
 
-    public void PreparePreview(ScenarioConfig config)
+    public void PreparePreview(ScenarioConfig config, ArenaMapId? mapId = null)
     {
-        Start(config);
+        Start(config, mapId);
         IsRunning = false;
     }
 
@@ -396,47 +407,53 @@ public sealed class TrainingEngine
         PlayerPosition = nextPos;
     }
 
-    private static Vector3 ResolveCircleArenaCollision(Vector3 pos, float radius)
+    private Vector3 ResolveCircleArenaCollision(Vector3 pos, float radius)
     {
         float x = Math.Clamp(pos.X, ArenaCoverLayout.ArenaMinX + radius, ArenaCoverLayout.ArenaMaxX - radius);
         float z = Math.Clamp(pos.Z, ArenaCoverLayout.ArenaMinZ + radius, ArenaCoverLayout.ArenaMaxZ - radius);
 
-        foreach (var box in ArenaCoverLayout.CombatCover)
+        var obstacles = ArenaCoverLayout.GetObstaclesForMap(ActiveMapId, _config.IsMovementCombatMode);
+        for (int pass = 0; pass < 2; pass++)
         {
-            float minX = box.Center.X - box.HalfExtents.X;
-            float maxX = box.Center.X + box.HalfExtents.X;
-            float minZ = box.Center.Z - box.HalfExtents.Z;
-            float maxZ = box.Center.Z + box.HalfExtents.Z;
-
-            float closestX = Math.Clamp(x, minX, maxX);
-            float closestZ = Math.Clamp(z, minZ, maxZ);
-            float dx = x - closestX;
-            float dz = z - closestZ;
-            float distSq = dx * dx + dz * dz;
-
-            if (distSq < radius * radius)
+            foreach (var box in obstacles)
             {
-                if (distSq > 0.00001f)
+                float minX = box.Center.X - box.HalfExtents.X;
+                float maxX = box.Center.X + box.HalfExtents.X;
+                float minZ = box.Center.Z - box.HalfExtents.Z;
+                float maxZ = box.Center.Z + box.HalfExtents.Z;
+
+                float closestX = Math.Clamp(x, minX, maxX);
+                float closestZ = Math.Clamp(z, minZ, maxZ);
+                float dx = x - closestX;
+                float dz = z - closestZ;
+                float distSq = dx * dx + dz * dz;
+
+                if (distSq < radius * radius)
                 {
-                    float dist = MathF.Sqrt(distSq);
-                    float push = radius - dist;
-                    x += (dx / dist) * push;
-                    z += (dz / dist) * push;
-                }
-                else
-                {
-                    // Center is inside box -> push out along nearest edge
-                    float penLeft = MathF.Abs(x - minX);
-                    float penRight = MathF.Abs(maxX - x);
-                    float penTop = MathF.Abs(z - minZ);
-                    float penBot = MathF.Abs(maxZ - z);
-                    float minPen = MathF.Min(MathF.Min(penLeft, penRight), MathF.Min(penTop, penBot));
-                    if (minPen == penLeft) x = minX - radius;
-                    else if (minPen == penRight) x = maxX + radius;
-                    else if (minPen == penTop) z = minZ - radius;
-                    else z = maxZ + radius;
+                    if (distSq > 0.00001f)
+                    {
+                        float dist = MathF.Sqrt(distSq);
+                        float push = radius - dist;
+                        x += (dx / dist) * push;
+                        z += (dz / dist) * push;
+                    }
+                    else
+                    {
+                        float penLeft = MathF.Abs(x - minX);
+                        float penRight = MathF.Abs(maxX - x);
+                        float penTop = MathF.Abs(z - minZ);
+                        float penBot = MathF.Abs(maxZ - z);
+                        float minPen = MathF.Min(MathF.Min(penLeft, penRight), MathF.Min(penTop, penBot));
+                        if (minPen == penLeft) x = minX - radius;
+                        else if (minPen == penRight) x = maxX + radius;
+                        else if (minPen == penTop) z = minZ - radius;
+                        else z = maxZ + radius;
+                    }
                 }
             }
+
+            x = Math.Clamp(x, ArenaCoverLayout.ArenaMinX + radius, ArenaCoverLayout.ArenaMaxX - radius);
+            z = Math.Clamp(z, ArenaCoverLayout.ArenaMinZ + radius, ArenaCoverLayout.ArenaMaxZ - radius);
         }
 
         return new Vector3(x, pos.Y, z);
@@ -1048,7 +1065,7 @@ public sealed class TrainingEngine
             -MathF.Cos(YawRadians) * cosPitch));
     }
 
-    private static bool HasLineOfSight(Vector3 from, Vector3 to)
+    private bool HasLineOfSight(Vector3 from, Vector3 to)
     {
         Vector3 delta = to - from;
         float len = delta.Length;
@@ -1056,11 +1073,11 @@ public sealed class TrainingEngine
         return !TryIntersectRayCover(from, delta / len, len, out _);
     }
 
-    private static bool TryIntersectRayCover(Vector3 origin, Vector3 dir, float maxDist, out float closestT)
+    private bool TryIntersectRayCover(Vector3 origin, Vector3 dir, float maxDist, out float closestT)
     {
         closestT = maxDist;
         bool hit = false;
-        foreach (var box in ArenaCoverLayout.CombatCover)
+        foreach (var box in ArenaCoverLayout.GetObstaclesForMap(ActiveMapId, _config.IsMovementCombatMode))
         {
             Vector3 min = box.Center - box.HalfExtents;
             Vector3 max = box.Center + box.HalfExtents;

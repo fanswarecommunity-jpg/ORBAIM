@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 
 namespace ORBAIM.Platform;
 
@@ -79,7 +80,7 @@ public static partial class UpdateManifestLogic
         if (asmVer is not null)
             return $"{asmVer.Major}.{asmVer.Minor}.{Math.Max(0, asmVer.Build)}";
 
-        return "1.0.5";
+        return "1.0.5-beta";
     }
 
     public static bool TryParseSemver(string? raw, out Version parsed)
@@ -254,6 +255,101 @@ public static partial class UpdateManifestLogic
 
         return false;
     }
+
+    public static List<ReleaseEntryInfo> ParseReleasesAtom(
+        string atomXml,
+        string owner = DefaultOwner,
+        string repo = DefaultRepo)
+    {
+        var list = new List<ReleaseEntryInfo>();
+        if (string.IsNullOrWhiteSpace(atomXml))
+            return list;
+
+        try
+        {
+            var doc = XDocument.Parse(atomXml);
+            XNamespace ns = doc.Root?.GetDefaultNamespace() ?? XNamespace.None;
+
+            foreach (var entry in doc.Descendants(ns + "entry"))
+            {
+                string linkHref = entry.Elements(ns + "link")
+                    .Select(l => (string?)l.Attribute("href"))
+                    .FirstOrDefault(h => !string.IsNullOrWhiteSpace(h)) ?? string.Empty;
+                string idVal = entry.Element(ns + "id")?.Value ?? string.Empty;
+
+                string tag = ExtractTagFromLocation(!string.IsNullOrWhiteSpace(linkHref) ? linkHref : idVal);
+                if (string.IsNullOrWhiteSpace(tag) ||
+                    tag.StartsWith("ORBAIMobile", StringComparison.OrdinalIgnoreCase) ||
+                    !TryParseSemver(tag, out _, out _))
+                {
+                    continue;
+                }
+
+                string title = entry.Element(ns + "title")?.Value?.Trim() ?? tag;
+                string updated = entry.Element(ns + "updated")?.Value?.Trim() ?? string.Empty;
+                string verLabel = tag.Trim().TrimStart('v', 'V');
+                string installerName = $"ORBAIM-Setup-v{verLabel}.exe";
+
+                list.Add(new ReleaseEntryInfo(
+                    TagName: tag,
+                    VersionLabel: verLabel,
+                    Title: string.IsNullOrWhiteSpace(title) ? tag : title,
+                    PublishedAtIso: updated,
+                    IsPrerelease: IsPrereleaseVersion(verLabel),
+                    InstallerFileName: installerName,
+                    InstallerDownloadUrl: BuildDownloadUrl(tag, installerName, owner, repo),
+                    ShaSumsUrl: BuildDownloadUrl(tag, "SHA256SUMS.txt", owner, repo),
+                    InstallerSizeBytes: 0));
+            }
+        }
+        catch
+        {
+            // Return whatever was parsed cleanly
+        }
+
+        list.Sort((a, b) => CompareVersions(b.VersionLabel, a.VersionLabel));
+        return list;
+    }
+
+    public static bool TryParseExpandedAssetsHtml(
+        string html,
+        string tag,
+        out string installerName,
+        out string installerUrl,
+        out string shaSumsUrl)
+    {
+        installerName = string.Empty;
+        installerUrl = string.Empty;
+        shaSumsUrl = string.Empty;
+        if (string.IsNullOrWhiteSpace(html))
+            return false;
+
+        foreach (Match m in Regex.Matches(html, @"href=""([^""]*/releases/download/[^""]+)""", RegexOptions.IgnoreCase))
+        {
+            string href = m.Groups[1].Value;
+            string fullUrl = href.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+                ? href
+                : $"https://github.com{href}";
+            int slash = fullUrl.LastIndexOf('/');
+            string fileName = slash >= 0 ? fullUrl[(slash + 1)..] : fullUrl;
+            int qIdx = fileName.IndexOf('?');
+            if (qIdx >= 0) fileName = fileName[..qIdx];
+
+            if (fileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+                fileName.StartsWith("ORBAIM-Setup-", StringComparison.OrdinalIgnoreCase) &&
+                string.IsNullOrEmpty(installerUrl))
+            {
+                installerName = Uri.UnescapeDataString(fileName);
+                installerUrl = fullUrl;
+            }
+            else if (string.Equals(fileName, "SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase))
+            {
+                shaSumsUrl = fullUrl;
+            }
+        }
+
+        return !string.IsNullOrWhiteSpace(installerUrl);
+    }
 }
 
 public sealed class AutoUpdaterService : IDisposable
@@ -270,6 +366,8 @@ public sealed class AutoUpdaterService : IDisposable
     private volatile bool _includeBetaUpdates;
     private UpdaterStatusSnapshot _snapshot;
     private ReleaseCatalogSnapshot _releaseCatalog = new(false, string.Empty, []);
+    private List<ReleaseEntryInfo>? _cachedReleases;
+    private DateTimeOffset _cachedReleasesAtUtc;
 
     public AutoUpdaterService(
         string? currentVersion = null,
@@ -427,87 +525,177 @@ public sealed class AutoUpdaterService : IDisposable
         Task.Run(() => DownloadSpecificReleaseCoreAsync(release, onExitForInstall, token), token);
     }
 
-    private async Task<List<ReleaseEntryInfo>> FetchParsedReleasesAsync(CancellationToken ct)
+    private async Task<List<ReleaseEntryInfo>> FetchParsedReleasesAsync(CancellationToken ct, bool forceRefresh = false)
     {
-        string url = $"https://api.github.com/repos/{_owner}/{_repo}/releases?per_page=25";
-        using var req = new HttpRequestMessage(HttpMethod.Get, url);
-        req.Headers.Accept.ParseAdd("application/vnd.github+json");
+        if (!forceRefresh &&
+            _cachedReleases is not null &&
+            (DateTimeOffset.UtcNow - _cachedReleasesAtUtc) < TimeSpan.FromSeconds(90))
+        {
+            return _cachedReleases;
+        }
+
+        List<ReleaseEntryInfo>? apiList = await TryFetchFromGitHubApiAsync(ct).ConfigureAwait(false);
+        List<ReleaseEntryInfo> result;
+        if (apiList is not null && apiList.Count > 0)
+        {
+            result = apiList;
+        }
+        else
+        {
+            result = await FetchFromWebFeedAsync(ct).ConfigureAwait(false);
+        }
+
+        if (result.Count > 0)
+        {
+            _cachedReleases = result;
+            _cachedReleasesAtUtc = DateTimeOffset.UtcNow;
+        }
+        return result;
+    }
+
+    private async Task<List<ReleaseEntryInfo>?> TryFetchFromGitHubApiAsync(CancellationToken ct)
+    {
+        try
+        {
+            string url = $"https://api.github.com/repos/{_owner}/{_repo}/releases?per_page=25";
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.Accept.ParseAdd("application/vnd.github+json");
+            using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+                return null;
+
+            string json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(json);
+
+            var list = new List<ReleaseEntryInfo>();
+            if (doc.RootElement.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in doc.RootElement.EnumerateArray())
+                {
+                    if (item.TryGetProperty("draft", out var draftProp) && draftProp.GetBoolean())
+                        continue;
+
+                    string tag = item.TryGetProperty("tag_name", out var tagProp) ? tagProp.GetString() ?? string.Empty : string.Empty;
+                    if (string.IsNullOrWhiteSpace(tag) ||
+                        tag.StartsWith("ORBAIMobile", StringComparison.OrdinalIgnoreCase) ||
+                        !UpdateManifestLogic.TryParseSemver(tag, out _, out _))
+                    {
+                        continue;
+                    }
+
+                    string title = item.TryGetProperty("name", out var nameProp) ? nameProp.GetString() ?? tag : tag;
+                    string published = item.TryGetProperty("published_at", out var pubProp) ? pubProp.GetString() ?? string.Empty : string.Empty;
+                    bool isPre = item.TryGetProperty("prerelease", out var preProp) && preProp.GetBoolean();
+
+                    string installerName = string.Empty;
+                    string installerUrl = string.Empty;
+                    string shaSumsUrl = string.Empty;
+                    long installerSize = 0;
+
+                    if (item.TryGetProperty("assets", out var assetsProp) && assetsProp.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var asset in assetsProp.EnumerateArray())
+                        {
+                            string aName = asset.TryGetProperty("name", out var an) ? an.GetString() ?? string.Empty : string.Empty;
+                            string aUrl = asset.TryGetProperty("browser_download_url", out var au) ? au.GetString() ?? string.Empty : string.Empty;
+                            long aSize = asset.TryGetProperty("size", out var asz) && asz.TryGetInt64(out long parsedSize) ? parsedSize : 0;
+
+                            if (aName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+                                aName.StartsWith("ORBAIM-Setup-", StringComparison.OrdinalIgnoreCase) &&
+                                string.IsNullOrEmpty(installerUrl))
+                            {
+                                installerName = aName;
+                                installerUrl = aUrl;
+                                installerSize = aSize;
+                            }
+                            else if (string.Equals(aName, "SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase))
+                            {
+                                shaSumsUrl = aUrl;
+                            }
+                        }
+                    }
+
+                    if (string.IsNullOrWhiteSpace(installerUrl))
+                        continue;
+
+                    string verLabel = tag.Trim().TrimStart('v', 'V');
+                    list.Add(new ReleaseEntryInfo(
+                        TagName: tag,
+                        VersionLabel: verLabel,
+                        Title: string.IsNullOrWhiteSpace(title) ? tag : title,
+                        PublishedAtIso: published,
+                        IsPrerelease: isPre || UpdateManifestLogic.IsPrereleaseVersion(verLabel),
+                        InstallerFileName: installerName,
+                        InstallerDownloadUrl: installerUrl,
+                        ShaSumsUrl: shaSumsUrl,
+                        InstallerSizeBytes: installerSize));
+                }
+            }
+
+            list.Sort((a, b) => UpdateManifestLogic.CompareVersions(b.VersionLabel, a.VersionLabel));
+            return list;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private async Task<List<ReleaseEntryInfo>> FetchFromWebFeedAsync(CancellationToken ct)
+    {
+        string atomUrl = $"https://github.com/{_owner}/{_repo}/releases.atom";
+        using var req = new HttpRequestMessage(HttpMethod.Get, atomUrl);
         using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
 
-        string json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        using var doc = JsonDocument.Parse(json);
+        string atomXml = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        var entries = UpdateManifestLogic.ParseReleasesAtom(atomXml, _owner, _repo);
 
-        var list = new List<ReleaseEntryInfo>();
-        if (doc.RootElement.ValueKind == JsonValueKind.Array)
+        // Enrich top entries via rate-limit-free expanded_assets fragments so exact filenames match
+        var enriched = new List<ReleaseEntryInfo>(entries.Count);
+        for (int i = 0; i < entries.Count; i++)
         {
-            foreach (var item in doc.RootElement.EnumerateArray())
+            var rel = entries[i];
+            if (i < 8)
             {
-                if (item.TryGetProperty("draft", out var draftProp) && draftProp.GetBoolean())
-                    continue;
-
-                string tag = item.TryGetProperty("tag_name", out var tagProp) ? tagProp.GetString() ?? string.Empty : string.Empty;
-                if (!UpdateManifestLogic.TryParseSemver(tag, out _, out _))
-                    continue;
-
-                string title = item.TryGetProperty("name", out var nameProp) ? nameProp.GetString() ?? tag : tag;
-                string published = item.TryGetProperty("published_at", out var pubProp) ? pubProp.GetString() ?? string.Empty : string.Empty;
-                bool isPre = item.TryGetProperty("prerelease", out var preProp) && preProp.GetBoolean();
-
-                string installerName = string.Empty;
-                string installerUrl = string.Empty;
-                string shaSumsUrl = string.Empty;
-                long installerSize = 0;
-
-                if (item.TryGetProperty("assets", out var assetsProp) && assetsProp.ValueKind == JsonValueKind.Array)
+                try
                 {
-                    foreach (var asset in assetsProp.EnumerateArray())
+                    string expUrl = $"https://github.com/{_owner}/{_repo}/releases/expanded_assets/{Uri.EscapeDataString(rel.TagName)}";
+                    string expHtml = await _http.GetStringAsync(expUrl, ct).ConfigureAwait(false);
+                    if (UpdateManifestLogic.TryParseExpandedAssetsHtml(expHtml, rel.TagName, out string iName, out string iUrl, out string sUrl))
                     {
-                        string aName = asset.TryGetProperty("name", out var an) ? an.GetString() ?? string.Empty : string.Empty;
-                        string aUrl = asset.TryGetProperty("browser_download_url", out var au) ? au.GetString() ?? string.Empty : string.Empty;
-                        long aSize = asset.TryGetProperty("size", out var asz) && asz.TryGetInt64(out long parsedSize) ? parsedSize : 0;
-
-                        if (aName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
-                            aName.StartsWith("ORBAIM-Setup-", StringComparison.OrdinalIgnoreCase) &&
-                            string.IsNullOrEmpty(installerUrl))
+                        rel = rel with
                         {
-                            installerName = aName;
-                            installerUrl = aUrl;
-                            installerSize = aSize;
-                        }
-                        else if (string.Equals(aName, "SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase))
-                        {
-                            shaSumsUrl = aUrl;
-                        }
+                            InstallerFileName = iName,
+                            InstallerDownloadUrl = iUrl,
+                            ShaSumsUrl = string.IsNullOrWhiteSpace(sUrl) ? rel.ShaSumsUrl : sUrl
+                        };
                     }
                 }
-
-                if (string.IsNullOrWhiteSpace(installerUrl))
-                    continue;
-
-                string verLabel = tag.Trim().TrimStart('v', 'V');
-                list.Add(new ReleaseEntryInfo(
-                    TagName: tag,
-                    VersionLabel: verLabel,
-                    Title: string.IsNullOrWhiteSpace(title) ? tag : title,
-                    PublishedAtIso: published,
-                    IsPrerelease: isPre || UpdateManifestLogic.IsPrereleaseVersion(verLabel),
-                    InstallerFileName: installerName,
-                    InstallerDownloadUrl: installerUrl,
-                    ShaSumsUrl: shaSumsUrl,
-                    InstallerSizeBytes: installerSize));
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch
+                {
+                    // Keep deterministic download URLs derived from tag
+                }
             }
+            enriched.Add(rel);
         }
 
-        list.Sort((a, b) => UpdateManifestLogic.CompareVersions(b.VersionLabel, a.VersionLabel));
-        return list;
+        return enriched;
     }
 
     private async Task FetchReleasesCoreAsync(CancellationToken ct)
     {
         try
         {
-            var list = await FetchParsedReleasesAsync(ct).ConfigureAwait(false);
+            var list = await FetchParsedReleasesAsync(ct, forceRefresh: true).ConfigureAwait(false);
             SetCatalogSnapshot(new ReleaseCatalogSnapshot(false, list.Count == 0 ? "No installer releases found on GitHub." : string.Empty, list));
         }
         catch (OperationCanceledException)

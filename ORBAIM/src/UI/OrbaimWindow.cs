@@ -157,7 +157,8 @@ public sealed class OrbaimWindow : GameWindow
         _engine.SlideOccurred += () => _sound.PlaySlide();
         _engine.PlayerDamaged += () => _sound.PlayDamage();
         _engine.SessionCompleted += HandleSessionCompleted;
-        _engine.PreparePreview(_selectedScenario);
+        var initialMap = ArenaMapCatalog.ResolveForScenario(_selectedScenario, _settings.SelectedMapId);
+        _engine.PreparePreview(_selectedScenario, initialMap.Id);
 
         if (_settings.AutoCheckForUpdates)
         {
@@ -324,10 +325,17 @@ public sealed class OrbaimWindow : GameWindow
                         var next = _settings with { SelectedMapId = mapId };
                         ApplySettings(next, applyWindowGeometry: false, persist: true);
                         _settingsView.SyncFromSaved(next);
+                        _engine.SetActiveMap(ArenaMapCatalog.ResolveForScenario(_selectedScenario, mapId).Id);
                     },
                     onWeaponChanged: weapon =>
                     {
                         var next = _settings with { Weapon = weapon };
+                        ApplySettings(next, applyWindowGeometry: false, persist: true);
+                        _settingsView.SyncFromSaved(next);
+                    },
+                    onPlayModeChanged: playMode =>
+                    {
+                        var next = _settings with { PlayMode = playMode };
                         ApplySettings(next, applyWindowGeometry: false, persist: true);
                         _settingsView.SyncFromSaved(next);
                     });
@@ -564,6 +572,21 @@ public sealed class OrbaimWindow : GameWindow
                             onMapChanged: mapId =>
                             {
                                 var next = _settings with { SelectedMapId = mapId };
+                                ApplySettings(next, applyWindowGeometry: false, persist: true);
+                                _settingsView.SyncFromSaved(next);
+                                _engine.SetActiveMap(ArenaMapCatalog.ResolveForScenario(_selectedScenario, mapId).Id);
+                            },
+                            weaponSettings: _settings.Weapon,
+                            onWeaponChanged: weapon =>
+                            {
+                                var next = _settings with { Weapon = weapon };
+                                ApplySettings(next, applyWindowGeometry: false, persist: true);
+                                _settingsView.SyncFromSaved(next);
+                            },
+                            playMode: _settings.PlayMode,
+                            onPlayModeChanged: playMode =>
+                            {
+                                var next = _settings with { PlayMode = playMode };
                                 ApplySettings(next, applyWindowGeometry: false, persist: true);
                                 _settingsView.SyncFromSaved(next);
                             });
@@ -920,7 +943,8 @@ public sealed class OrbaimWindow : GameWindow
         _adsState = default;
         _rawInput.Reset();
         _overlayCoordinator.SetPlayArenaActive(true);
-        _engine.PreparePreview(_selectedScenario);
+        var map = ArenaMapCatalog.ResolveForScenario(_selectedScenario, _settings.SelectedMapId);
+        _engine.PreparePreview(_selectedScenario, map.Id);
         SetPlayInputCapture(false);
     }
 
@@ -932,7 +956,8 @@ public sealed class OrbaimWindow : GameWindow
         _adsController.Reset();
         _adsState = default;
         _rawInput.Reset();
-        _engine.Start(_selectedScenario);
+        var map = ArenaMapCatalog.ResolveForScenario(_selectedScenario, _settings.SelectedMapId);
+        _engine.Start(_selectedScenario, map.Id);
         _hasLastMouse = false;
         SetPlayInputCapture(true);
     }
@@ -986,7 +1011,7 @@ public sealed class OrbaimWindow : GameWindow
             _selectedScenario,
             _rawInput.GetInputAuthenticitySnapshot(),
             _db.IsRankedIntegrityValid());
-        var (_, eloOutcome) = _db.SaveSessionWithRank(_engine.Metrics, _selectedScenario, _lastAntiCheatReport);
+        var (_, eloOutcome) = _db.SaveSessionWithRank(_engine.Metrics, _selectedScenario, _lastAntiCheatReport, _settings.PlayMode);
         _lastEloOutcome = eloOutcome;
         RefreshCachedData();
         if (_settings.OnlineRank.AutoSyncArchnemesis)

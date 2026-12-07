@@ -1,0 +1,143 @@
+name: Sync Archnemesis Top 100 Leaderboard
+
+on:
+  issues:
+    types: [opened, edited, reopened]
+  schedule:
+    - cron: "0 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: read
+
+concurrency:
+  group: sync-leaderboard
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify Archnemesis claims and update leaderboard/archnemesis-top100.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, re, urllib.request
+
+          repo = os.environ["REPO"]
+          token = os.environ["GH_TOKEN"]
+          salt = "ORBAIM-AC-v1.0.3::8F4B9A2C-3E14-4C91-9A72-6D4E5F8A1201"
+          board_path = "leaderboard/archnemesis-top100.json"
+
+          def sanitize_handle(raw):
+              if not raw:
+                  return "ORBAIM_Player"
+              out = "".join(c for c in raw.strip() if c.isalnum() or c in "_-.")
+              return out[:24] if out else "ORBAIM_Player"
+
+          def expected_proof(handle, elo, peak_elo, matches, avg_acc, app_ver, badge):
+              payload = f"ONLINE|{handle.strip()}|{elo}|{peak_elo}|{matches}|{avg_acc:.2f}|{app_ver}|{badge}|{salt}"
+              return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
+
+          with open(board_path, "r", encoding="utf-8") as f:
+              board = json.load(f)
+
+          by_handle = {}
+          for e in board.get("entries", []):
+              h = sanitize_handle(e.get("playerHandle", ""))
+              if e.get("elo", 0) >= 2500 and e.get("matchesPlayed", 0) > 0:
+                  by_handle[h.lower()] = e
+
+          for page in range(1, 5):
+              url = f"https://api.github.com/repos/{repo}/issues?state=all&per_page=100&page={page}"
+              req = urllib.request.Request(url, headers={
+                  "Authorization": f"Bearer {token}",
+                  "Accept": "application/vnd.github+json",
+                  "User-Agent": "ORBAIM-Leaderboard-Sync"
+              })
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  issues = json.loads(resp.read().decode("utf-8"))
+              if not issues:
+                  break
+
+              for issue in issues:
+                  if "pull_request" in issue:
+                      continue
+                  title = issue.get("title", "") or ""
+                  if "archnemesis top 100" not in title.lower():
+                      continue
+                  body = issue.get("body", "") or ""
+                  s_idx = body.find("{")
+                  e_idx = body.rfind("}")
+                  if s_idx < 0 or e_idx <= s_idx:
+                      continue
+                  try:
+                      claim = json.loads(body[s_idx:e_idx+1])
+                      handle = sanitize_handle(claim.get("playerHandle", ""))
+                      elo = int(claim.get("elo", 0))
+                      peak = max(elo, int(claim.get("peakElo", elo)))
+                      matches = int(claim.get("matchesPlayed", 0))
+                      acc = float(claim.get("avgAccuracy", -1))
+                      badge = str(claim.get("antiCheat", ""))
+                      ver = str(claim.get("appVersion", ""))
+                      ts = str(claim.get("submittedAtUtc", ""))
+                      proof = str(claim.get("proofSignature", ""))
+
+                      if elo < 2500 or matches <= 0 or acc < 0 or acc > 100.0:
+                          continue
+                      if badge.lower() != "verified":
+                          continue
+                      if expected_proof(handle, elo, peak, matches, acc, ver, badge).lower() != proof.strip().lower():
+                          continue
+
+                      entry = {
+                          "playerHandle": handle,
+                          "elo": elo,
+                          "peakElo": peak,
+                          "matchesPlayed": matches,
+                          "avgAccuracy": round(acc, 1),
+                          "antiCheatBadge": "Verified",
+                          "proofSignature": proof.strip().lower(),
+                          "updatedAtUtc": ts,
+                      }
+                      prev = by_handle.get(handle.lower())
+                      if prev is None or entry["elo"] > prev.get("elo", 0) or (
+                          entry["elo"] == prev.get("elo", 0) and entry["matchesPlayed"] > prev.get("matchesPlayed", 0)
+                      ):
+                          by_handle[handle.lower()] = entry
+                  except Exception:
+                      continue
+
+          ranked = sorted(
+              by_handle.values(),
+              key=lambda x: (-x["elo"], -x["peakElo"], -x["avgAccuracy"], x.get("updatedAtUtc", ""))
+          )[:100]
+
+          board["entries"] = ranked
+          if ranked:
+              from datetime import datetime, timezone
+              board["updatedAtUtc"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+          with open(board_path, "w", encoding="utf-8") as f:
+              json.dump(board, f, indent=2)
+              f.write("\n")
+          print(f"Synced {len(ranked)} verified Archnemesis entries.")
+          PY
+
+      - name: Commit updated leaderboard JSON if changed
+        run: |
+          if [ -n "$(git status --porcelain leaderboard/archnemesis-top100.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add leaderboard/archnemesis-top100.json
+            git commit -m "chore: sync verified Archnemesis Top 100 standings"
+            git push
+          else
+            echo "No new verified leaderboard updates."
+          fi

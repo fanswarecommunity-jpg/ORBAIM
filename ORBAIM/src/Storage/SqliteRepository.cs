@@ -103,6 +103,7 @@ public sealed class SqliteRepository : IDisposable
         EnsureColumnExists("training_sessions", "elo_delta", "INTEGER NOT NULL DEFAULT 0");
         EnsureColumnExists("training_sessions", "rank_label", "TEXT NOT NULL DEFAULT 'No Rank'");
         EnsureColumnExists("training_sessions", "anti_cheat_status", "TEXT NOT NULL DEFAULT 'Verified'");
+        EnsureColumnExists("training_sessions", "play_mode", "TEXT NOT NULL DEFAULT 'Ranked'");
         EnsureColumnExists("training_sessions", "integrity_hash", "TEXT NOT NULL DEFAULT ''");
         EnsureColumnExists("ranked_profile", "integrity_hash", "TEXT NOT NULL DEFAULT ''");
         EnsureColumnExists("config_profiles", "field_count", "INTEGER NOT NULL DEFAULT 0");
@@ -225,7 +226,8 @@ public sealed class SqliteRepository : IDisposable
     public (bool IsPersonalBest, EloMatchOutcome EloOutcome) SaveSessionWithRank(
         SessionMetrics metrics,
         ScenarioConfig scenario,
-        AntiCheatReport? antiCheatReport = null)
+        AntiCheatReport? antiCheatReport = null,
+        SessionPlayMode playMode = SessionPlayMode.Ranked)
     {
         string scenarioId = string.IsNullOrWhiteSpace(metrics.ScenarioId)
             ? metrics.ScenarioName.Replace(" ", "")
@@ -237,9 +239,28 @@ public sealed class SqliteRepository : IDisposable
 
         var profile = GetRankedProfile();
         string acStatus = antiCheatReport?.BadgeLabel ?? "Verified";
+        string playModeLabel = playMode == SessionPlayMode.Normal ? "Normal" : "Ranked";
         EloMatchOutcome eloOutcome;
 
-        if (antiCheatReport is not null && !antiCheatReport.IsRankedEligible)
+        if (playMode == SessionPlayMode.Normal)
+        {
+            var beforeRank = RankCalculator.ResolveRank(profile.Elo, profile.MatchesPlayed);
+            eloOutcome = new EloMatchOutcome(
+                Applied: false,
+                IsCalibrationMatch: false,
+                EloBefore: profile.Elo,
+                EloAfter: profile.Elo,
+                EloDelta: 0,
+                RankBefore: beforeRank,
+                RankAfter: beforeRank,
+                Reason: "Normal (Unranked) match — Competitive ELO unchanged.");
+            if (antiCheatReport is not null && !antiCheatReport.IsRankedEligible)
+            {
+                isPersonalBest = false;
+                metrics.IsPersonalBest = false;
+            }
+        }
+        else if (antiCheatReport is not null && !antiCheatReport.IsRankedEligible)
         {
             var beforeRank = RankCalculator.ResolveRank(profile.Elo, profile.MatchesPlayed);
             eloOutcome = new EloMatchOutcome(
@@ -286,11 +307,11 @@ public sealed class SqliteRepository : IDisposable
             INSERT INTO training_sessions (
                 scenario_id, scenario_name, difficulty, score, hits, misses, targets_destroyed,
                 accuracy_percent, avg_reaction_ms, hits_per_minute, duration_seconds, created_at_utc,
-                elo_before, elo_after, elo_delta, rank_label, anti_cheat_status, integrity_hash
+                elo_before, elo_after, elo_delta, rank_label, anti_cheat_status, play_mode, integrity_hash
             ) VALUES (
                 $scenarioId, $scenario, $difficulty, $score, $hits, $misses, $destroyed,
                 $accuracy, $reaction, $hpm, $duration, $createdAt,
-                $eloBefore, $eloAfter, $eloDelta, $rankLabel, $acStatus, $seal
+                $eloBefore, $eloAfter, $eloDelta, $rankLabel, $acStatus, $playMode, $seal
             );
         """;
         cmd.Parameters.AddWithValue("$scenarioId", scenarioId);
@@ -310,6 +331,7 @@ public sealed class SqliteRepository : IDisposable
         cmd.Parameters.AddWithValue("$eloDelta", eloOutcome.EloDelta);
         cmd.Parameters.AddWithValue("$rankLabel", eloOutcome.RankAfter.DisplayName);
         cmd.Parameters.AddWithValue("$acStatus", acStatus);
+        cmd.Parameters.AddWithValue("$playMode", playModeLabel);
         cmd.Parameters.AddWithValue("$seal", sessionSeal);
         cmd.ExecuteNonQuery();
 
@@ -395,7 +417,7 @@ public sealed class SqliteRepository : IDisposable
             cmd.CommandText = """
                 SELECT id, scenario_id, scenario_name, difficulty, score, hits, misses, targets_destroyed,
                        accuracy_percent, avg_reaction_ms, hits_per_minute, duration_seconds, created_at_utc,
-                       elo_before, elo_after, elo_delta, rank_label, anti_cheat_status
+                       elo_before, elo_after, elo_delta, rank_label, anti_cheat_status, play_mode
                 FROM training_sessions
                 WHERE scenario_id = $scenarioId
                 ORDER BY id DESC LIMIT $limit;
@@ -407,7 +429,7 @@ public sealed class SqliteRepository : IDisposable
             cmd.CommandText = """
                 SELECT id, scenario_id, scenario_name, difficulty, score, hits, misses, targets_destroyed,
                        accuracy_percent, avg_reaction_ms, hits_per_minute, duration_seconds, created_at_utc,
-                       elo_before, elo_after, elo_delta, rank_label, anti_cheat_status
+                       elo_before, elo_after, elo_delta, rank_label, anti_cheat_status, play_mode
                 FROM training_sessions
                 ORDER BY id DESC LIMIT $limit;
             """;
@@ -431,7 +453,7 @@ public sealed class SqliteRepository : IDisposable
             cmd.CommandText = """
                 SELECT id, scenario_id, scenario_name, difficulty, score, hits, misses, targets_destroyed,
                        accuracy_percent, avg_reaction_ms, hits_per_minute, duration_seconds, created_at_utc,
-                       elo_before, elo_after, elo_delta, rank_label, anti_cheat_status
+                       elo_before, elo_after, elo_delta, rank_label, anti_cheat_status, play_mode
                 FROM training_sessions
                 WHERE scenario_id = $scenarioId
                 ORDER BY score DESC, accuracy_percent DESC LIMIT $limit;
@@ -443,7 +465,7 @@ public sealed class SqliteRepository : IDisposable
             cmd.CommandText = """
                 SELECT id, scenario_id, scenario_name, difficulty, score, hits, misses, targets_destroyed,
                        accuracy_percent, avg_reaction_ms, hits_per_minute, duration_seconds, created_at_utc,
-                       elo_before, elo_after, elo_delta, rank_label, anti_cheat_status
+                       elo_before, elo_after, elo_delta, rank_label, anti_cheat_status, play_mode
                 FROM training_sessions
                 ORDER BY score DESC, accuracy_percent DESC LIMIT $limit;
             """;
@@ -888,7 +910,8 @@ public sealed class SqliteRepository : IDisposable
             r.GetInt32(14),
             r.GetInt32(15),
             r.GetString(16),
-            r.IsDBNull(17) ? "Verified" : r.GetString(17));
+            r.IsDBNull(17) ? "Verified" : r.GetString(17),
+            r.IsDBNull(18) ? "Ranked" : r.GetString(18));
 
     public void Dispose() => _connection.Dispose();
 }

@@ -91,6 +91,84 @@ public static class ArenaCoverLayout
         new(new Vector3(-5.4f, 0.85f, 7.6f), new Vector3(1.45f, 0.85f, 0.60f), "rear_l"),
         new(new Vector3( 5.4f, 0.85f, 7.6f), new Vector3(1.45f, 0.85f, 0.60f), "rear_r"),
     ];
+
+    private static readonly Dictionary<ArenaMapId, CoverObstacle[]> MapStructures = new()
+    {
+        [ArenaMapId.ObsidianGrid] =
+        [
+            new(new Vector3(-7.5f, 3.5f, -10.0f), new Vector3(0.45f, 3.5f, 0.45f), "obsidian_pillar_fl"),
+            new(new Vector3( 7.5f, 3.5f, -10.0f), new Vector3(0.45f, 3.5f, 0.45f), "obsidian_pillar_fr"),
+            new(new Vector3(-9.5f, 3.5f, -20.0f), new Vector3(0.45f, 3.5f, 0.45f), "obsidian_pillar_bl"),
+            new(new Vector3( 9.5f, 3.5f, -20.0f), new Vector3(0.45f, 3.5f, 0.45f), "obsidian_pillar_br"),
+        ],
+        [ArenaMapId.CobaltBunker] =
+        [
+            new(new Vector3(-12.8f, 4.3f, -15.0f), new Vector3(0.55f, 4.3f, 0.80f), "cobalt_col_l"),
+            new(new Vector3( 12.8f, 4.3f, -15.0f), new Vector3(0.55f, 4.3f, 0.80f), "cobalt_col_r"),
+            new(new Vector3(-11.4f, 0.9f,  -9.0f), new Vector3(0.90f, 0.9f, 1.60f), "cobalt_crate_fl"),
+            new(new Vector3( 11.4f, 0.9f,  -9.0f), new Vector3(0.90f, 0.9f, 1.60f), "cobalt_crate_fr"),
+            new(new Vector3(-12.2f, 0.7f, -19.5f), new Vector3(0.75f, 0.7f, 1.00f), "cobalt_crate_bl"),
+            new(new Vector3( 12.2f, 0.7f, -19.5f), new Vector3(0.75f, 0.7f, 1.00f), "cobalt_crate_br"),
+        ],
+        [ArenaMapId.HeliosOverpass] =
+        [
+            new(new Vector3(-14.5f, 0.65f, -10.0f), new Vector3(0.30f, 0.65f, 17.0f), "helios_rail_l"),
+            new(new Vector3( 14.5f, 0.65f, -10.0f), new Vector3(0.30f, 0.65f, 17.0f), "helios_rail_r"),
+            new(new Vector3(-12.8f, 5.20f, -18.0f), new Vector3(0.40f, 5.20f, 0.40f), "helios_pylon_l"),
+            new(new Vector3( 12.8f, 5.20f, -18.0f), new Vector3(0.40f, 5.20f, 0.40f), "helios_pylon_r"),
+        ],
+        [ArenaMapId.CyberRange] =
+        [
+            new(new Vector3(-11.4f, 3.80f,  -9.0f), new Vector3(0.35f, 3.80f, 0.35f), "cyber_gate_fl"),
+            new(new Vector3( 11.4f, 3.80f,  -9.0f), new Vector3(0.35f, 3.80f, 0.35f), "cyber_gate_fr"),
+            new(new Vector3(-12.5f, 3.80f, -17.0f), new Vector3(0.35f, 3.80f, 0.35f), "cyber_gate_bl"),
+            new(new Vector3( 12.5f, 3.80f, -17.0f), new Vector3(0.35f, 3.80f, 0.35f), "cyber_gate_br"),
+        ],
+        [ArenaMapId.MonolithCourtyard] =
+        [
+            new(new Vector3(-11.8f, 4.20f, -10.0f), new Vector3(1.10f, 4.20f, 1.10f), "monolith_col_fl"),
+            new(new Vector3( 11.8f, 4.20f, -10.0f), new Vector3(1.10f, 4.20f, 1.10f), "monolith_col_fr"),
+            new(new Vector3(-11.8f, 4.20f, -17.0f), new Vector3(1.10f, 4.20f, 1.10f), "monolith_col_bl"),
+            new(new Vector3( 11.8f, 4.20f, -17.0f), new Vector3(1.10f, 4.20f, 1.10f), "monolith_col_br"),
+        ],
+        [ArenaMapId.CrimsonFoundry] =
+        [
+            new(new Vector3(-13.8f, 4.80f, -14.0f), new Vector3(0.60f, 4.80f, 1.10f), "foundry_truss_l"),
+            new(new Vector3( 13.8f, 4.80f, -14.0f), new Vector3(0.60f, 4.80f, 1.10f), "foundry_truss_r"),
+        ],
+        [ArenaMapId.ArcticObservatory] =
+        [
+            new(new Vector3(-13.2f, 3.60f, -13.0f), new Vector3(0.55f, 3.60f, 0.55f), "arctic_pylon_l"),
+            new(new Vector3( 13.2f, 3.60f, -13.0f), new Vector3(0.55f, 3.60f, 0.55f), "arctic_pylon_r"),
+        ],
+        [ArenaMapId.VerdantAtrium] =
+        [
+            new(new Vector3(-12.6f, 0.55f, -15.0f), new Vector3(0.80f, 0.55f, 9.00f), "verdant_planter_l"),
+            new(new Vector3( 12.6f, 0.55f, -15.0f), new Vector3(0.80f, 0.55f, 9.00f), "verdant_planter_r"),
+            new(new Vector3(-13.5f, 4.80f, -15.0f), new Vector3(0.45f, 4.80f, 0.45f), "verdant_col_l"),
+            new(new Vector3( 13.5f, 4.80f, -15.0f), new Vector3(0.45f, 4.80f, 0.45f), "verdant_col_r"),
+        ],
+        [ArenaMapId.NocturneTokyo] =
+        [
+            new(new Vector3(-14.0f, 4.60f, -16.0f), new Vector3(0.55f, 4.60f, 0.55f), "nocturne_tower_l"),
+            new(new Vector3( 14.0f, 4.60f, -16.0f), new Vector3(0.55f, 4.60f, 0.55f), "nocturne_tower_r"),
+            new(new Vector3(-13.4f, 0.85f,  -4.0f), new Vector3(0.70f, 0.85f, 1.35f), "nocturne_vent_l"),
+            new(new Vector3( 13.4f, 0.85f,  -4.0f), new Vector3(0.70f, 0.85f, 1.35f), "nocturne_vent_r"),
+        ]
+    };
+
+    private static readonly Dictionary<ArenaMapId, IReadOnlyList<CoverObstacle>> CombinedCombatCache =
+        Enum.GetValues<ArenaMapId>().ToDictionary(
+            id => id,
+            id => (IReadOnlyList<CoverObstacle>)[.. CombatCover, .. (MapStructures.TryGetValue(id, out var arr) ? arr : [])]);
+
+    public static IReadOnlyList<CoverObstacle> GetObstaclesForMap(ArenaMapId mapId, bool isCombatMode)
+    {
+        if (isCombatMode)
+            return CombinedCombatCache.TryGetValue(mapId, out var combined) ? combined : CombatCover;
+
+        return MapStructures.TryGetValue(mapId, out var structs) ? structs : [];
+    }
 }
 
 public static class ArenaMapCatalog
@@ -295,6 +373,46 @@ public static class WeaponCatalog
 
         return settings.WeaponKind;
     }
+
+    public static string[] ChoiceLabels { get; } =
+    [
+        "Auto (Scenario Default)",
+        "Assault Rifle",
+        "Sniper Rifle",
+        "Tactical Pistol",
+        "Tactical SMG",
+        "Combat Shotgun",
+        "Hidden"
+    ];
+
+    public static int GetChoiceIndex(WeaponViewmodelSettings settings)
+    {
+        if (!settings.ShowWeapon || settings.WeaponKind == TrainingWeaponKind.None)
+            return 6;
+        if (settings.AutoMatchScenario)
+            return 0;
+        return settings.WeaponKind switch
+        {
+            TrainingWeaponKind.AssaultRifle => 1,
+            TrainingWeaponKind.Sniper => 2,
+            TrainingWeaponKind.Pistol => 3,
+            TrainingWeaponKind.Smg => 4,
+            TrainingWeaponKind.Shotgun => 5,
+            _ => 1
+        };
+    }
+
+    public static WeaponViewmodelSettings ApplyChoiceIndex(WeaponViewmodelSettings cur, int idx) => idx switch
+    {
+        0 => cur with { ShowWeapon = true, AutoMatchScenario = true },
+        1 => cur with { ShowWeapon = true, AutoMatchScenario = false, WeaponKind = TrainingWeaponKind.AssaultRifle },
+        2 => cur with { ShowWeapon = true, AutoMatchScenario = false, WeaponKind = TrainingWeaponKind.Sniper },
+        3 => cur with { ShowWeapon = true, AutoMatchScenario = false, WeaponKind = TrainingWeaponKind.Pistol },
+        4 => cur with { ShowWeapon = true, AutoMatchScenario = false, WeaponKind = TrainingWeaponKind.Smg },
+        5 => cur with { ShowWeapon = true, AutoMatchScenario = false, WeaponKind = TrainingWeaponKind.Shotgun },
+        6 => cur with { ShowWeapon = false, AutoMatchScenario = false, WeaponKind = TrainingWeaponKind.None },
+        _ => cur with { ShowWeapon = true, AutoMatchScenario = true }
+    };
 
     public static string GetDisplayName(TrainingWeaponKind kind) => kind switch
     {

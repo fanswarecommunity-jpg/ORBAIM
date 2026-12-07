@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using ORBAIM.Core;
 using ORBAIM.Security;
 
@@ -202,6 +204,106 @@ public static class OnlineLeaderboardLogic
         catch
         {
             return [];
+        }
+    }
+
+    public static IReadOnlyList<string> ParseGitHubIssueUrlsFromSearchHtml(string searchHtml, string owner, string repo)
+    {
+        if (string.IsNullOrWhiteSpace(searchHtml))
+            return [];
+
+        string pattern = $@"/{Regex.Escape(owner)}/{Regex.Escape(repo)}/issues/(\d+)";
+        var seen = new HashSet<int>();
+        var urls = new List<string>();
+        foreach (Match m in Regex.Matches(searchHtml, pattern, RegexOptions.IgnoreCase))
+        {
+            if (int.TryParse(m.Groups[1].Value, out int issueNum) && seen.Add(issueNum))
+            {
+                urls.Add($"https://github.com/{owner}/{repo}/issues/{issueNum}");
+                if (urls.Count >= 25)
+                    break;
+            }
+        }
+        return urls;
+    }
+
+    public static OnlineArchnemesisEntry? ParseGitHubIssueClaimFromHtml(string issueHtml)
+    {
+        if (string.IsNullOrWhiteSpace(issueHtml))
+            return null;
+
+        // Try direct script-embedded or plaintext JSON segments, plus syntax-highlighted pre blocks
+        foreach (Match m in Regex.Matches(issueHtml, @"<pre[^>]*>([\s\S]*?)</pre>", RegexOptions.IgnoreCase))
+        {
+            string plain = WebUtility.HtmlDecode(Regex.Replace(m.Groups[1].Value, @"<[^>]+>", string.Empty));
+            var entry = TryParseVerifiedClaimJson(plain);
+            if (entry is not null)
+                return entry;
+        }
+
+        // Also check unescaped embedded JSON payloads inside React/Turbo issue payload blocks
+        string decodedAll = WebUtility.HtmlDecode(issueHtml);
+        int idx = decodedAll.IndexOf("\"proofSignature\"", StringComparison.OrdinalIgnoreCase);
+        if (idx >= 0)
+        {
+            int start = decodedAll.LastIndexOf('{', idx);
+            int end = decodedAll.IndexOf('}', idx);
+            if (start >= 0 && end > start)
+            {
+                string candidate = decodedAll[start..(end + 1)];
+                var entry = TryParseVerifiedClaimJson(candidate);
+                if (entry is not null)
+                    return entry;
+            }
+        }
+
+        return null;
+    }
+
+    private static OnlineArchnemesisEntry? TryParseVerifiedClaimJson(string rawText)
+    {
+        string? jsonBlock = ExtractJsonBlock(rawText);
+        if (string.IsNullOrWhiteSpace(jsonBlock))
+            return null;
+
+        try
+        {
+            using var claimDoc = JsonDocument.Parse(jsonBlock);
+            var root = claimDoc.RootElement;
+            string handle = root.TryGetProperty("playerHandle", out var hProp) ? hProp.GetString() ?? string.Empty : string.Empty;
+            int elo = root.TryGetProperty("elo", out var eProp) && eProp.TryGetInt32(out int eVal) ? eVal : 0;
+            int peakElo = root.TryGetProperty("peakElo", out var pProp) && pProp.TryGetInt32(out int pVal) ? pVal : elo;
+            int matches = root.TryGetProperty("matchesPlayed", out var mProp) && mProp.TryGetInt32(out int mVal) ? mVal : 0;
+            double acc = root.TryGetProperty("avgAccuracy", out var aProp) && aProp.TryGetDouble(out double aVal) ? aVal : -1;
+            string acBadge = root.TryGetProperty("antiCheat", out var acProp) ? acProp.GetString() ?? string.Empty : string.Empty;
+            string appVer = root.TryGetProperty("appVersion", out var vProp) ? vProp.GetString() ?? string.Empty : string.Empty;
+            string submitted = root.TryGetProperty("submittedAtUtc", out var sProp) ? sProp.GetString() ?? string.Empty : string.Empty;
+            string proof = root.TryGetProperty("proofSignature", out var sigProp) ? sigProp.GetString() ?? string.Empty : string.Empty;
+
+            string cleanHandle = SanitizeHandle(handle);
+            if (elo < RankCalculator.ArchnemesisFloorElo || matches <= 0 || acc is < 0 or > 100.0)
+                return null;
+
+            if (!string.Equals(acBadge, "Verified", StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            if (!IntegritySeal.VerifyOnlineSubmissionProof(cleanHandle, elo, peakElo, matches, acc, appVer, acBadge, proof))
+                return null;
+
+            return new OnlineArchnemesisEntry(
+                0,
+                cleanHandle,
+                elo,
+                Math.Max(elo, peakElo),
+                matches,
+                Math.Round(acc, 1),
+                "Verified",
+                proof,
+                submitted);
+        }
+        catch
+        {
+            return null;
         }
     }
 
@@ -458,8 +560,10 @@ public sealed class OnlineRankService : IDisposable
                 }
 
                 // 2. When using official GitHub board, also aggregate verified [Archnemesis Top 100] claims from GitHub Issues
+                //    Falls back to github.com HTML search if api.github.com hits HTTP 403 rate limit.
                 if (!usingCustomEndpoint)
                 {
+                    bool apiIssuesLoaded = false;
                     try
                     {
                         string issuesUrl = $"https://api.github.com/repos/{UpdateManifestLogic.DefaultOwner}/{UpdateManifestLogic.DefaultRepo}/issues?state=all&per_page=100";
@@ -471,16 +575,49 @@ public sealed class OnlineRankService : IDisposable
                             string issuesJson = await iresp.Content.ReadAsStringAsync().ConfigureAwait(false);
                             claimEntries = OnlineLeaderboardLogic.ParseGitHubIssueClaims(issuesJson);
                             anyRemoteSucceeded = true;
-                        }
-                        else if (string.IsNullOrWhiteSpace(lastError))
-                        {
-                            lastError = $"GitHub API HTTP {(int)iresp.StatusCode}";
+                            apiIssuesLoaded = true;
                         }
                     }
-                    catch (Exception ex)
+                    catch
                     {
-                        if (string.IsNullOrWhiteSpace(lastError))
-                            lastError = ex.Message;
+                        // Fall through to rate-limit-free GitHub web fallback
+                    }
+
+                    if (!apiIssuesLoaded)
+                    {
+                        try
+                        {
+                            string searchUrl = $"https://github.com/{UpdateManifestLogic.DefaultOwner}/{UpdateManifestLogic.DefaultRepo}/issues?q=is%3Aissue+Archnemesis";
+                            string searchHtml = await _http.GetStringAsync(searchUrl).ConfigureAwait(false);
+                            var issueUrls = OnlineLeaderboardLogic.ParseGitHubIssueUrlsFromSearchHtml(
+                                searchHtml,
+                                UpdateManifestLogic.DefaultOwner,
+                                UpdateManifestLogic.DefaultRepo);
+
+                            var htmlClaims = new List<OnlineArchnemesisEntry>();
+                            foreach (string iUrl in issueUrls)
+                            {
+                                try
+                                {
+                                    string issueHtml = await _http.GetStringAsync(iUrl).ConfigureAwait(false);
+                                    var parsedEntry = OnlineLeaderboardLogic.ParseGitHubIssueClaimFromHtml(issueHtml);
+                                    if (parsedEntry is not null)
+                                        htmlClaims.Add(parsedEntry);
+                                }
+                                catch
+                                {
+                                    // Skip unreachable individual issue page
+                                }
+                            }
+
+                            claimEntries = OnlineLeaderboardLogic.MergeRemoteSources([], htmlClaims);
+                            anyRemoteSucceeded = true;
+                        }
+                        catch (Exception ex)
+                        {
+                            if (string.IsNullOrWhiteSpace(lastError))
+                                lastError = ex.Message;
+                        }
                     }
                 }
 
