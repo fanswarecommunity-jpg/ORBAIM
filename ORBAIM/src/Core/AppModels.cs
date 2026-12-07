@@ -96,9 +96,13 @@ public sealed record MovementSettings
     public string MoveLeftKey { get; init; } = "A";
     public string MoveRightKey { get; init; } = "D";
     public string SlideKey { get; init; } = "LeftControl";
+    public string AlternateSlideKey { get; init; } = "C";
     public string JumpKey { get; init; } = "Space";
     public float MoveSpeed { get; init; } = 7.4f;
     public float SlideBoostSpeed { get; init; } = 14.2f;
+    public bool EasySlide { get; init; } = true;
+    public bool ToggleSlide { get; init; } = false;
+    public bool AutoSprint { get; init; } = true;
 }
 
 public sealed record OnlineRankSettings
@@ -128,6 +132,10 @@ public sealed record SystemTraySettings
 public sealed record UserSettings
 {
     public double Sensitivity { get; init; } = 0.95;
+    public double SensitivityX { get; init; } = 1.0;
+    public double SensitivityY { get; init; } = 1.0;
+    public bool InvertX { get; init; } = false;
+    public bool InvertY { get; init; } = false;
     public int Dpi { get; init; } = 800;
     public float Fov { get; init; } = 103f;
     public int FpsLimit { get; init; } = 240;
@@ -141,6 +149,7 @@ public sealed record UserSettings
     public bool IncludeBetaUpdates { get; init; } = false;
     public string SelectedMapId { get; init; } = "Auto";
     public SessionPlayMode PlayMode { get; init; } = SessionPlayMode.Ranked;
+    public string ActiveConfigProfileName { get; init; } = string.Empty;
     public CrosshairSettings Crosshair { get; init; } = new();
     public AdsSettings Ads { get; init; } = new();
     public WeaponViewmodelSettings Weapon { get; init; } = new();

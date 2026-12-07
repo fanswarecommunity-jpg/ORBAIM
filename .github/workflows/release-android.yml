@@ -5,12 +5,14 @@ on:
     tags:
       - 'ORBAIMobile-*.*.*'
       - 'ORBAIMobile-*.*.*-*'
+      - 'ORBAIMOBILE-*.*.*'
+      - 'ORBAIMOBILE-*.*.*-*'
   workflow_dispatch:
     inputs:
       version:
-        description: 'Mobile Release tag/version (e.g. ORBAIMobile-1.0.0-beta or ORBAIMobile-1.0.0)'
+        description: 'Mobile Release tag/version (e.g. ORBAIMOBILE-1.0.6 or ORBAIMobile-1.0.6-beta)'
         required: true
-        default: 'ORBAIMobile-1.0.0-beta'
+        default: 'ORBAIMOBILE-1.0.6'
 
 permissions:
   contents: write
@@ -29,8 +31,8 @@ jobs:
         shell: bash
         run: |
           raw="${{ github.event.inputs.version || github.ref_name }}"
-          semver="${raw#ORBAIMobile-}"
-          tag="ORBAIMobile-${semver}"
+          semver="$(echo "$raw" | sed -E 's/^orbaimobile-//I')"
+          tag="${raw}"
           core="${semver%%-*}"
           IFS='.' read -r maj min pat <<< "$core"
           app_ver="$(( ${maj:-1} * 10000 + ${min:-0} * 100 + ${pat:-0} ))"

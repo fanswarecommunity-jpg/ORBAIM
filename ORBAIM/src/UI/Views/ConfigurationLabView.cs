@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Text.Json;
 using ImGuiNET;
+using ORBAIM.Configuration;
 using ORBAIM.Configuration.Adapters.RobloxRivals;
 using ORBAIM.Configuration.Comparison;
 using ORBAIM.Configuration.Decoding;
@@ -112,7 +113,8 @@ public sealed class ConfigurationLabView
         IntPtr ownerHwnd,
         SqliteRepository db,
         IReadOnlyList<SavedProfileRecord> profiles,
-        Action onProfilesChanged)
+        Action onProfilesChanged,
+        Func<IReadOnlyList<ParsedConfigEntry>, string, ConfigApplyResult>? onApplyConfig = null)
     {
         var softAccent = ThemePalette.AccentSoft(accentPreset);
         float availW = ImGui.GetContentRegionAvail().X;
@@ -178,17 +180,25 @@ public sealed class ConfigurationLabView
             ImGui.PushStyleColor(ImGuiCol.Border, ThemePalette.AccentPrimary(accentPreset));
             if (ImGui.BeginChild("cl_status_bar", new Vector2(availW, 42f), ImGuiChildFlags.Border, ImGuiWindowFlags.NoScrollbar))
             {
-                const float expBtnW = 168f;
-                float msgMaxW = (_report is not null && _report.Fields.Count > 0 && _activeTab == LabTab.Import)
-                    ? MathF.Max(160f, availW - expBtnW - 44f)
-                    : MathF.Max(160f, availW - 32f);
+                bool showImportActions = _report is not null && _report.Fields.Count > 0 && _activeTab == LabTab.Import;
+                const float expBtnW = 156f;
+                const float applyBtnW = 196f;
+                float reservedRightW = showImportActions ? (expBtnW + applyBtnW + 20f) : 16f;
+                float msgMaxW = MathF.Max(140f, availW - reservedRightW - 24f);
                 ImGui.SetCursorPosY(11f);
                 ThemePalette.TextColored(ThemePalette.TextPrimary, ThemePalette.TrimToWidth(_statusMessage, msgMaxW));
-                if (_report is not null && _report.Fields.Count > 0 && _activeTab == LabTab.Import)
+                if (showImportActions && _report is not null)
                 {
-                    ImGui.SameLine(16f + MathF.Max(200f, availW - 32f - expBtnW));
+                    float startBtnsX = MathF.Max(180f, availW - reservedRightW);
+                    ImGui.SameLine(startBtnsX);
                     ImGui.SetCursorPosY(8f);
-                    if (ThemePalette.PrimaryButton($"Open Explorer ({_report.Fields.Count})", accentPreset, new Vector2(expBtnW, 24f)))
+                    if (onApplyConfig is not null && ThemePalette.PrimaryButton("Apply to ORBAIM & Combat", accentPreset, new Vector2(applyBtnW, 24f)))
+                    {
+                        ApplyActiveReport(onApplyConfig);
+                    }
+                    ImGui.SameLine(0f, 8f);
+                    ImGui.SetCursorPosY(8f);
+                    if (ThemePalette.SecondaryButton($"Explorer ({_report.Fields.Count})", new Vector2(expBtnW, 24f)))
                         _activeTab = LabTab.Explorer;
                 }
             }
@@ -204,7 +214,7 @@ public sealed class ConfigurationLabView
                 RenderImportTab(imgui, accentPreset, softAccent, ownerHwnd, availW);
                 break;
             case LabTab.Explorer:
-                RenderExplorerTab(imgui, accentPreset, availW);
+                RenderExplorerTab(imgui, accentPreset, availW, onApplyConfig);
                 break;
             case LabTab.Learning:
                 RenderLearningTab(imgui, accentPreset, softAccent, availW);
@@ -213,7 +223,7 @@ public sealed class ConfigurationLabView
                 RenderCompareTab(imgui, accentPreset, softAccent, ownerHwnd, profiles, availW);
                 break;
             case LabTab.Export:
-                RenderExportTab(imgui, accentPreset, softAccent, ownerHwnd, db, profiles, onProfilesChanged, availW);
+                RenderExportTab(imgui, accentPreset, softAccent, ownerHwnd, db, profiles, onProfilesChanged, availW, onApplyConfig);
                 break;
             case LabTab.Adapters:
                 RenderAdaptersTab(imgui, availW);
@@ -440,7 +450,11 @@ public sealed class ConfigurationLabView
         ImGui.PopStyleColor();
     }
 
-    private void RenderExplorerTab(ImGuiController imgui, string accentPreset, float availW)
+    private void RenderExplorerTab(
+        ImGuiController imgui,
+        string accentPreset,
+        float availW,
+        Func<IReadOnlyList<ParsedConfigEntry>, string, ConfigApplyResult>? onApplyConfig)
     {
         if (_report is null || _report.Fields.Count == 0)
         {
@@ -483,10 +497,19 @@ public sealed class ConfigurationLabView
         {
             DrawColoredText(ThemePalette.TextSecondary,
                 $"Showing {filtered.Count} of {_report.Fields.Count} fields   ·   Adapter: {_report.AdapterName}");
+            if (onApplyConfig is not null)
+            {
+                const float expApplyW = 224f;
+                ImGui.SameLine(MathF.Max(320f, availW - expApplyW - 24f));
+                if (ThemePalette.PrimaryButton("Apply Config to ORBAIM & Combat", accentPreset, new Vector2(expApplyW, 24f)))
+                {
+                    ApplyActiveReport(onApplyConfig);
+                }
+            }
             ImGui.Dummy(new Vector2(0, 4f));
 
             const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.ScrollY;
-            if (ImGui.BeginTable("cl_exp_table", 7, flags, new Vector2(availW - 32f, tableCardH - 64f)))
+            if (ImGui.BeginTable("cl_exp_table", 7, flags, new Vector2(availW - 32f, tableCardH - 68f)))
             {
                 ImGui.TableSetupScrollFreeze(0, 1);
                 ImGui.TableSetupColumn("Key", ImGuiTableColumnFlags.WidthStretch, 1.9f);
@@ -824,7 +847,8 @@ public sealed class ConfigurationLabView
         SqliteRepository db,
         IReadOnlyList<SavedProfileRecord> profiles,
         Action onProfilesChanged,
-        float availW)
+        float availW,
+        Func<IReadOnlyList<ParsedConfigEntry>, string, ConfigApplyResult>? onApplyConfig)
     {
         const float colsGap = 14f;
         float leftW = MathF.Max(340f, MathF.Floor((availW - colsGap) * 0.44f));
@@ -837,7 +861,7 @@ public sealed class ConfigurationLabView
         {
             float leftInnerW = leftW - 32f;
             ImGui.PushFont(imgui.HeadingFont);
-            ImGui.TextUnformatted("Export & Save Active Configuration");
+            ImGui.TextUnformatted("Export, Apply & Save Configuration");
             ImGui.PopFont();
             ImGui.Separator();
             ImGui.Dummy(new Vector2(0, 6f));
@@ -845,10 +869,17 @@ public sealed class ConfigurationLabView
             if (_report is null || !_report.Parse.Success)
             {
                 ThemePalette.TextWrappedColored(ThemePalette.TextSecondary,
-                    "Decode a valid configuration first to export lossless formats or save a profile.");
+                    "Decode a valid configuration first to apply to ORBAIM / Tactical Slide & Combat, export lossless formats, or save a profile.");
             }
             else
             {
+                if (onApplyConfig is not null)
+                {
+                    if (ThemePalette.PrimaryButton("Apply Active Config to ORBAIM & Combat", accentPreset, new Vector2(leftInnerW, 34f)))
+                        ApplyActiveReport(onApplyConfig);
+                    ImGui.Dummy(new Vector2(0, 6f));
+                }
+
                 DrawColoredText(ThemePalette.TextSecondary, "Local Profile Name");
                 const float saveProfBtnW = 118f;
                 float inputW = MathF.Max(140f, leftInnerW - saveProfBtnW - 8f);
@@ -924,6 +955,16 @@ public sealed class ConfigurationLabView
                         _statusMessage = $"Exported Readable TXT Report to {dest}.";
                     }
                 }
+
+                if (ThemePalette.SecondaryButton("Re-Encoded Rivals TXT", new Vector2(leftInnerW, 34f)))
+                {
+                    string? dest = NativeFileDialogs.ShowSaveDialog(ownerHwnd, "Export Re-Encoded Roblox Rivals Config", "rivals_reencoded.txt", "txt");
+                    if (!string.IsNullOrWhiteSpace(dest))
+                    {
+                        File.WriteAllText(dest, ConfigExporter.EncodeRobloxRivals(_report.Parse.Entries));
+                        _statusMessage = $"Exported Re-Encoded Roblox Rivals config to {dest}.";
+                    }
+                }
             }
         }
         ImGui.EndChild();
@@ -975,28 +1016,38 @@ public sealed class ConfigurationLabView
                         }
                         else
                         {
-                            const float actionsW = 58f + 6f + 68f + 6f + 46f + 6f + 46f;
-                            ThemePalette.TextColored(ThemePalette.TextPrimary, ThemePalette.TrimToWidth(p.Name, MathF.Max(100f, rowInnerW - actionsW - 10f)));
-                            ImGui.SameLine(14f + MathF.Max(120f, rowInnerW - actionsW));
-                            if (ThemePalette.PrimaryButton($"Load##ld_{p.Id}", accentPreset, new Vector2(58f, 24f)))
+                            const float actionsW = 58f + 6f + 54f + 6f + 64f + 6f + 44f + 6f + 44f;
+                            ThemePalette.TextColored(ThemePalette.TextPrimary, ThemePalette.TrimToWidth(p.Name, MathF.Max(80f, rowInnerW - actionsW - 10f)));
+                            ImGui.SameLine(14f + MathF.Max(100f, rowInnerW - actionsW));
+                            if (onApplyConfig is not null && ThemePalette.PrimaryButton($"Apply##ap_{p.Id}", accentPreset, new Vector2(58f, 24f)))
                             {
-                                LoadSavedProfile(p);
+                                LoadSavedProfile(p, switchToExplorer: false);
+                                ApplyActiveReport(onApplyConfig);
+                            }
+                            else if (onApplyConfig is null)
+                            {
+                                ImGui.Dummy(new Vector2(58f, 24f));
                             }
                             ImGui.SameLine(0f, 6f);
-                            if (ThemePalette.SecondaryButton($"Rename##rn_btn_{p.Id}", new Vector2(68f, 24f)))
+                            if (ThemePalette.SecondaryButton($"Load##ld_{p.Id}", new Vector2(54f, 24f)))
+                            {
+                                LoadSavedProfile(p, switchToExplorer: true);
+                            }
+                            ImGui.SameLine(0f, 6f);
+                            if (ThemePalette.SecondaryButton($"Rename##rn_btn_{p.Id}", new Vector2(64f, 24f)))
                             {
                                 _renamingId = p.Id;
                                 _renameDraft = p.Name;
                             }
                             ImGui.SameLine(0f, 6f);
-                            if (ThemePalette.SecondaryButton($"Dup##dp_{p.Id}", new Vector2(46f, 24f)))
+                            if (ThemePalette.SecondaryButton($"Dup##dp_{p.Id}", new Vector2(44f, 24f)))
                             {
                                 db.DuplicateConfigProfile(p.Id);
                                 onProfilesChanged();
                             }
                             ImGui.SameLine(0f, 6f);
                             ImGui.PushStyleColor(ImGuiCol.Text, ThemePalette.Rose);
-                            if (ThemePalette.SecondaryButton($"Del##dl_{p.Id}", new Vector2(46f, 24f)))
+                            if (ThemePalette.SecondaryButton($"Del##dl_{p.Id}", new Vector2(44f, 24f)))
                             {
                                 db.DeleteConfigProfile(p.Id);
                                 onProfilesChanged();
@@ -1174,7 +1225,28 @@ public sealed class ConfigurationLabView
         onProfilesChanged();
     }
 
-    private void LoadSavedProfile(SavedProfileRecord profile)
+    private void ApplyActiveReport(Func<IReadOnlyList<ParsedConfigEntry>, string, ConfigApplyResult> onApplyConfig)
+    {
+        if (_report is null || !_report.Parse.Success || _report.Parse.Entries.Count == 0)
+            return;
+
+        string label = string.IsNullOrWhiteSpace(_profileNameInput)
+            ? Path.GetFileNameWithoutExtension(_report.Imported.FileName)
+            : _profileNameInput.Trim();
+        var res = onApplyConfig(_report.Parse.Entries, label);
+        if (res.AppliedChanges.Count > 0)
+        {
+            string preview = string.Join(", ", res.AppliedChanges.Take(5));
+            string extra = res.AppliedChanges.Count > 5 ? $" (+{res.AppliedChanges.Count - 5} more)" : string.Empty;
+            _statusMessage = $"Applied \"{res.ProfileName}\" to ORBAIM & Combat: {preview}{extra}.";
+        }
+        else
+        {
+            _statusMessage = $"No matching ORBAIM camera/movement/crosshair keys found in \"{label}\".";
+        }
+    }
+
+    private void LoadSavedProfile(SavedProfileRecord profile, bool switchToExplorer = true)
     {
         _stagedFileName = $"{profile.Name}.json";
         _stagedBytes = null;
@@ -1182,7 +1254,7 @@ public sealed class ConfigurationLabView
         _report = AnalyzeText(_stagedFileName, profile.DecodedJson);
         _profileNameInput = profile.Name;
         if (_report.Fields.Count > 0) _selectedFieldKey = _report.Fields[0].Key;
-        _activeTab = LabTab.Explorer;
+        if (switchToExplorer) _activeTab = LabTab.Explorer;
         _statusMessage = $"Loaded saved profile \"{profile.Name}\".";
     }
 

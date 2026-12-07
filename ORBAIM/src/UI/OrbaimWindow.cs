@@ -9,6 +9,8 @@ using OpenTK.Windowing.Common.Input;
 using OpenTK.Windowing.Desktop;
 using OpenTK.Windowing.GraphicsLibraryFramework;
 using ORBAIM.Audio;
+using ORBAIM.Configuration;
+using ORBAIM.Configuration.Parsing;
 using ORBAIM.Core;
 using ORBAIM.Graphics;
 using ORBAIM.Input;
@@ -230,32 +232,39 @@ public sealed class OrbaimWindow : GameWindow
             (bool adsDown, bool adsJustPressed) = ReadAdsButtonState(rawState);
             _adsState = _adsController.Update(_frameDelta, _settings.Ads, adsDown, adsJustPressed);
 
+            double xSign = _settings.InvertX ? -1.0 : 1.0;
+            double ySign = _settings.InvertY ? -1.0 : 1.0;
             double effectiveSens = _settings.Sensitivity * _adsState.EffectiveSensitivityMultiplier;
-            double yawDelta = MouseSensitivityConverter.DeltaToRadians((int)dx, effectiveSens);
-            double pitchDelta = -MouseSensitivityConverter.DeltaToRadians((int)dy, effectiveSens);
+            double yawDelta = MouseSensitivityConverter.DeltaToRadians((int)dx, effectiveSens * _settings.SensitivityX) * xSign;
+            double pitchDelta = -MouseSensitivityConverter.DeltaToRadians((int)dy, effectiveSens * _settings.SensitivityY) * ySign;
             bool firePressed = rawState.LeftJustPressed || (!_rawInput.IsRegistered && MouseState.IsButtonPressed(MouseButton.Left));
             bool fireHeld = rawState.LeftDown || MouseState.IsButtonDown(MouseButton.Left);
 
             var mv = _settings.Movement;
-            var fwdKey = ParseMovementKey(mv.MoveForwardKey, Keys.W);
-            var backKey = ParseMovementKey(mv.MoveBackwardKey, Keys.S);
-            var leftKey = ParseMovementKey(mv.MoveLeftKey, Keys.A);
-            var rightKey = ParseMovementKey(mv.MoveRightKey, Keys.D);
-            var slideKey = ParseMovementKey(mv.SlideKey, Keys.LeftControl);
-            var jumpKey = ParseMovementKey(mv.JumpKey, Keys.Space);
             var activeWeapon = WeaponCatalog.ResolveForScenario(_selectedScenario, _settings.Weapon);
+            bool slidePressed =
+                InputBindResolver.IsBindPressed(mv.SlideKey, KeyboardState, MouseState, rawState, _rawInput.IsRegistered, Keys.LeftControl) ||
+                (!string.IsNullOrWhiteSpace(mv.AlternateSlideKey) &&
+                 InputBindResolver.IsBindPressed(mv.AlternateSlideKey, KeyboardState, MouseState, rawState, _rawInput.IsRegistered, Keys.Unknown));
+            bool slideHeld =
+                InputBindResolver.IsBindDown(mv.SlideKey, KeyboardState, MouseState, rawState, _rawInput.IsRegistered, Keys.LeftControl) ||
+                (!string.IsNullOrWhiteSpace(mv.AlternateSlideKey) &&
+                 InputBindResolver.IsBindDown(mv.AlternateSlideKey, KeyboardState, MouseState, rawState, _rawInput.IsRegistered, Keys.Unknown));
 
             var moveInput = new MoveInputState(
-                Forward: KeyboardState.IsKeyDown(fwdKey),
-                Backward: KeyboardState.IsKeyDown(backKey),
-                Left: KeyboardState.IsKeyDown(leftKey),
-                Right: KeyboardState.IsKeyDown(rightKey),
-                SlidePressed: KeyboardState.IsKeyPressed(slideKey),
-                SlideHeld: KeyboardState.IsKeyDown(slideKey),
-                JumpPressed: KeyboardState.IsKeyPressed(jumpKey),
+                Forward: InputBindResolver.IsBindDown(mv.MoveForwardKey, KeyboardState, MouseState, rawState, _rawInput.IsRegistered, Keys.W),
+                Backward: InputBindResolver.IsBindDown(mv.MoveBackwardKey, KeyboardState, MouseState, rawState, _rawInput.IsRegistered, Keys.S),
+                Left: InputBindResolver.IsBindDown(mv.MoveLeftKey, KeyboardState, MouseState, rawState, _rawInput.IsRegistered, Keys.A),
+                Right: InputBindResolver.IsBindDown(mv.MoveRightKey, KeyboardState, MouseState, rawState, _rawInput.IsRegistered, Keys.D),
+                SlidePressed: slidePressed,
+                SlideHeld: slideHeld,
+                JumpPressed: InputBindResolver.IsBindPressed(mv.JumpKey, KeyboardState, MouseState, rawState, _rawInput.IsRegistered, Keys.Space),
                 MoveSpeed: mv.MoveSpeed,
                 SlideBoostSpeed: mv.SlideBoostSpeed,
-                ActiveWeapon: activeWeapon);
+                ActiveWeapon: activeWeapon,
+                EasySlide: mv.EasySlide,
+                ToggleSlide: mv.ToggleSlide,
+                AutoSprint: mv.AutoSprint);
 
             _engine.Update(_frameDelta, yawDelta, pitchDelta, firePressed, fireHeld, moveInput);
         }
@@ -338,6 +347,14 @@ public sealed class OrbaimWindow : GameWindow
                         var next = _settings with { PlayMode = playMode };
                         ApplySettings(next, applyWindowGeometry: false, persist: true);
                         _settingsView.SyncFromSaved(next);
+                    },
+                    savedProfiles: _profiles,
+                    onApplySavedProfile: ApplySavedProfile,
+                    onOpenConfigLab: () =>
+                    {
+                        _overlayCoordinator.SetPlayArenaActive(false);
+                        SetPlayInputCapture(false);
+                        NavigateTo(NavSection.ConfigLab);
                     });
             }
             else
@@ -638,7 +655,8 @@ public sealed class OrbaimWindow : GameWindow
                             _hwnd,
                             _db,
                             _profiles,
-                            onProfilesChanged: RefreshCachedData);
+                            onProfilesChanged: RefreshCachedData,
+                            onApplyConfig: ApplyParsedConfigProfile);
                         break;
 
                     case NavSection.Statistics:
@@ -690,7 +708,8 @@ public sealed class OrbaimWindow : GameWindow
                                 _db.SaveSettings(_settings);
                                 _autoUpdater.SetIncludeBetaUpdates(enabled);
                                 _autoUpdater.CheckForUpdatesAsync();
-                            });
+                            },
+                            onLiveSettingsChanged: next => ApplySettings(next, applyWindowGeometry: false, persist: true));
                         break;
                 }
             }
@@ -1136,16 +1155,29 @@ public sealed class OrbaimWindow : GameWindow
         _ => "ORBAIM"
     };
 
-    private static Keys ParseMovementKey(string? rawKey, Keys fallback)
+    private ConfigApplyResult ApplyParsedConfigProfile(IReadOnlyList<ParsedConfigEntry> entries, string profileName)
     {
-        if (!string.IsNullOrWhiteSpace(rawKey) &&
-            Enum.TryParse<Keys>(rawKey.Trim(), ignoreCase: true, out var parsed) &&
-            parsed != Keys.Unknown)
-        {
-            return parsed;
-        }
-        return fallback;
+        var result = ConfigProfileApplier.Apply(entries, _settings, profileName);
+        ApplySettings(result.UpdatedSettings, applyWindowGeometry: false, persist: true);
+        _settingsView.SyncFromSaved(result.UpdatedSettings);
+        return result;
     }
+
+    private void ApplySavedProfile(SavedProfileRecord profile)
+    {
+        var result = ConfigProfileApplier.ApplyFromProfile(profile, _settings);
+        ApplySettings(result.UpdatedSettings, applyWindowGeometry: false, persist: true);
+        _settingsView.SyncFromSaved(result.UpdatedSettings);
+    }
+
+    private static bool IsAnyMovementBind(Keys key, MovementSettings mv) =>
+        InputBindResolver.IsBoundToKey(mv.MoveForwardKey, key) ||
+        InputBindResolver.IsBoundToKey(mv.MoveBackwardKey, key) ||
+        InputBindResolver.IsBoundToKey(mv.MoveLeftKey, key) ||
+        InputBindResolver.IsBoundToKey(mv.MoveRightKey, key) ||
+        InputBindResolver.IsBoundToKey(mv.SlideKey, key) ||
+        InputBindResolver.IsBoundToKey(mv.AlternateSlideKey, key) ||
+        InputBindResolver.IsBoundToKey(mv.JumpKey, key);
 
     protected override void OnKeyDown(KeyboardKeyEventArgs e)
     {
@@ -1160,12 +1192,13 @@ public sealed class OrbaimWindow : GameWindow
 
         if (_activeNav == NavSection.Play)
         {
-            if (e.Key is Keys.Escape or Keys.P)
+            bool isMoveBind = _playPhase == PlayPhase.Playing && IsAnyMovementBind(e.Key, _settings.Movement);
+            if (e.Key == Keys.Escape || (e.Key == Keys.P && !isMoveBind))
             {
                 if (_playPhase == PlayPhase.Playing) PausePlaySession();
                 else if (_playPhase == PlayPhase.Paused) ResumePlaySession();
             }
-            else if (e.Key == Keys.R && _playPhase is PlayPhase.Playing or PlayPhase.Paused or PlayPhase.Results)
+            else if (e.Key == Keys.R && !isMoveBind && _playPhase is PlayPhase.Playing or PlayPhase.Paused or PlayPhase.Results)
             {
                 StartPlaySession();
             }

@@ -3,6 +3,7 @@ using System.Numerics;
 using ImGuiNET;
 using ORBAIM.Core;
 using ORBAIM.Graphics;
+using ORBAIM.Input;
 using ORBAIM.Scenarios;
 using ORBAIM.Security;
 using ORBAIM.Training;
@@ -45,7 +46,10 @@ public static class PlayView
         AntiCheatReport? lastAntiCheatReport = null,
         Action<string>? onMapChanged = null,
         Action<WeaponViewmodelSettings>? onWeaponChanged = null,
-        Action<SessionPlayMode>? onPlayModeChanged = null)
+        Action<SessionPlayMode>? onPlayModeChanged = null,
+        IReadOnlyList<SavedProfileRecord>? savedProfiles = null,
+        Action<SavedProfileRecord>? onApplySavedProfile = null,
+        Action? onOpenConfigLab = null)
     {
         var accent = ThemePalette.AccentPrimary(settings.AccentPreset);
         var softAccent = ThemePalette.AccentSoft(settings.AccentPreset);
@@ -298,7 +302,7 @@ public static class PlayView
         // Tactical Combat Player Vitals & Slide Strip (above bottom status bar)
         if (scenario.IsMovementCombatMode && phase is PlayPhase.Playing or PlayPhase.Paused)
         {
-            const float combatHudW = 390f;
+            const float combatHudW = 480f;
             float combatHudX = MathF.Max(margin, (viewW - combatHudW) * 0.5f);
             ImGui.SetNextWindowPos(new Vector2(combatHudX, viewH - 98f), ImGuiCond.Always);
             ImGui.SetNextWindowSize(new Vector2(combatHudW, 42f), ImGuiCond.Always);
@@ -308,19 +312,27 @@ public static class PlayView
                 float hpRatio = engine.MaxPlayerHealth > 0f ? Math.Clamp(engine.PlayerHealth / engine.MaxPlayerHealth, 0f, 1f) : 0f;
                 Vector4 hpTone = hpRatio > 0.55f ? ThemePalette.Emerald : (hpRatio > 0.25f ? ThemePalette.Amber : ThemePalette.Rose);
 
+                string slideBindDisp = InputBindResolver.FormatBindDisplay(settings.Movement.SlideKey);
+                string slideStyleTag = settings.Movement.ToggleSlide
+                    ? "TOGGLE"
+                    : (settings.Movement.EasySlide ? "EASY" : "MANUAL");
+                string sprintTag = settings.Movement.AutoSprint ? "SPRINT" : "WALK";
+
                 ImGui.PushFont(imgui.MonoFont);
                 ThemePalette.TextColored(hpTone, $"HP {MathF.Ceiling(engine.PlayerHealth):F0}/{engine.MaxPlayerHealth:F0}");
                 ImGui.SameLine(0f, 10f);
                 ImGui.PushStyleColor(ImGuiCol.PlotHistogram, hpTone);
-                ImGui.ProgressBar(hpRatio, new Vector2(148f, 16f), string.Empty);
+                ImGui.ProgressBar(hpRatio, new Vector2(138f, 16f), string.Empty);
                 ImGui.PopStyleColor();
-                ImGui.SameLine(0f, 12f);
+                ImGui.SameLine(0f, 10f);
                 if (engine.IsSliding)
-                    ThemePalette.TextColored(ThemePalette.Sky, "SLIDING");
+                    ThemePalette.TextColored(ThemePalette.Sky, $"SLIDING ({slideStyleTag})");
                 else if (engine.SlideCooldownTimer > 0f)
                     ThemePalette.TextColored(ThemePalette.Amber, $"SLIDE {engine.SlideCooldownTimer:F1}s");
                 else
-                    ThemePalette.TextColored(ThemePalette.Emerald, "SLIDE READY");
+                    ThemePalette.TextColored(ThemePalette.Emerald, $"SLIDE [{slideBindDisp}]");
+                ImGui.SameLine(0f, 8f);
+                ThemePalette.TextColored(ThemePalette.TextMuted, $"{slideStyleTag}·{sprintTag}");
                 ImGui.PopFont();
             }
             ImGui.End();
@@ -340,13 +352,29 @@ public static class PlayView
                 $"Hits {m.Hits}  ·  Misses {m.Misses}  ·  Elims {m.TargetsDestroyed}{hsSummary}{combatDeathSummary}  ·  {m.HitsPerMinute:F1} HPM");
             ImGui.PopFont();
 
+            string fwdDisp = InputBindResolver.FormatBindDisplay(settings.Movement.MoveForwardKey);
+            string leftDisp = InputBindResolver.FormatBindDisplay(settings.Movement.MoveLeftKey);
+            string backDisp = InputBindResolver.FormatBindDisplay(settings.Movement.MoveBackwardKey);
+            string rightDisp = InputBindResolver.FormatBindDisplay(settings.Movement.MoveRightKey);
+            string slideDisp = InputBindResolver.FormatBindDisplay(settings.Movement.SlideKey);
+            string altSlideDisp = InputBindResolver.FormatBindDisplay(settings.Movement.AlternateSlideKey);
+            string slideCombo = !string.IsNullOrWhiteSpace(settings.Movement.AlternateSlideKey) &&
+                                altSlideDisp != "Unbound" &&
+                                !string.Equals(altSlideDisp, slideDisp, StringComparison.OrdinalIgnoreCase)
+                ? $"{slideDisp}/{altSlideDisp}"
+                : slideDisp;
+            string jumpDisp = InputBindResolver.FormatBindDisplay(settings.Movement.JumpKey);
+
+            string profileTag = !string.IsNullOrWhiteSpace(settings.ActiveConfigProfileName)
+                ? $"[{settings.ActiveConfigProfileName}] · "
+                : string.Empty;
             string moveHint = scenario.IsMovementCombatMode
-                ? $"{settings.Movement.MoveForwardKey}/{settings.Movement.MoveLeftKey}/{settings.Movement.MoveBackwardKey}/{settings.Movement.MoveRightKey} Move · {settings.Movement.SlideKey} Slide · {settings.Movement.JumpKey} Jump · "
+                ? $"{fwdDisp}/{leftDisp}/{backDisp}/{rightDisp} Move · {slideCombo} Slide · {jumpDisp} Jump · "
                 : string.Empty;
             string adsHint = settings.Ads.Enabled
                 ? $"{FormatAdsBind(settings.Ads.ActivationButton)} ADS ({settings.Ads.Mode}) · "
                 : string.Empty;
-            string hint = $"{moveHint}{adsHint}{WeaponCatalog.GetDisplayName(activeWeapon)} · Esc/P Pause · R Restart";
+            string hint = $"{profileTag}{moveHint}{adsHint}{WeaponCatalog.GetDisplayName(activeWeapon)} · Esc/P Pause · R Restart";
             float hw = ImGui.CalcTextSize(hint).X;
             ImGui.SameLine(MathF.Max(420f, viewW - hw - 56f));
             ThemePalette.TextColored(ThemePalette.TextMuted, hint);
@@ -360,8 +388,8 @@ public static class PlayView
         if (phase == PlayPhase.Ready)
         {
             var resolvedMap = ArenaMapCatalog.ResolveForScenario(scenario, settings.SelectedMapId);
-            const float readyW = 564f;
-            const float readyH = 448f;
+            const float readyW = 584f;
+            float readyH = scenario.IsMovementCombatMode ? 522f : 482f;
             float readyInnerW = readyW - 44f;
             ImGui.SetNextWindowPos(new Vector2(viewW * 0.5f, viewH * 0.5f), ImGuiCond.Always, new Vector2(0.5f, 0.5f));
             ImGui.SetNextWindowSize(new Vector2(readyW, readyH), ImGuiCond.Always);
@@ -370,7 +398,7 @@ public static class PlayView
             {
                 ThemePalette.DrawTopAccentStripe(ImGui.GetWindowDrawList(), ImGui.GetWindowPos(), readyW, accent, 2f);
                 ThemePalette.TextColored(ThemePalette.DifficultyColor(scenario.Difficulty), $"{scenario.Category.ToUpperInvariant()} · {scenario.Difficulty.ToUpperInvariant()}");
-                ImGui.SameLine(300f);
+                ImGui.SameLine(320f);
                 ThemePalette.TextColored(ThemePalette.Emerald, "ORBAIM Anti-Cheat Shield Active");
                 ImGui.PushFont(imgui.DisplayFont);
                 ImGui.TextUnformatted(scenario.Name);
@@ -430,12 +458,73 @@ public static class PlayView
                     onWeaponChanged(WeaponCatalog.ApplyChoiceIndex(settings.Weapon, wpnIdx));
                 }
 
+                // Active Config Profile Switcher
+                ImGui.Spacing();
+                int profCount = savedProfiles?.Count ?? 0;
+                var profileLabels = new string[profCount + 1];
+                profileLabels[0] = string.IsNullOrWhiteSpace(settings.ActiveConfigProfileName)
+                    ? "Config: Current Settings (Manual)"
+                    : $"Config: {settings.ActiveConfigProfileName}";
+                int profileIdx = 0;
+                if (savedProfiles is not null)
+                {
+                    for (int i = 0; i < savedProfiles.Count; i++)
+                    {
+                        var p = savedProfiles[i];
+                        profileLabels[i + 1] = $"Apply Profile: {p.Name} ({p.FieldCount} keys)";
+                        if (string.Equals(settings.ActiveConfigProfileName, p.Name, StringComparison.OrdinalIgnoreCase))
+                            profileIdx = i + 1;
+                    }
+                }
+                float labBtnW = onOpenConfigLab is not null ? 124f : 0f;
+                float profComboW = labBtnW > 0f ? readyInnerW - labBtnW - 10f : readyInnerW;
+                ImGui.SetNextItemWidth(profComboW);
+                if (ImGui.Combo("##ready_config_profile", ref profileIdx, profileLabels, profileLabels.Length) &&
+                    profileIdx > 0 && savedProfiles is not null && profileIdx - 1 < savedProfiles.Count)
+                {
+                    onApplySavedProfile?.Invoke(savedProfiles[profileIdx - 1]);
+                }
+                if (onOpenConfigLab is not null)
+                {
+                    ImGui.SameLine(0f, 10f);
+                    if (ThemePalette.SecondaryButton("Config Lab", new Vector2(labBtnW, 24f)))
+                        onOpenConfigLab();
+                }
+
                 if (scenario.IsMovementCombatMode)
                 {
                     ImGui.Spacing();
+                    string fwdDisp = InputBindResolver.FormatBindDisplay(settings.Movement.MoveForwardKey);
+                    string leftDisp = InputBindResolver.FormatBindDisplay(settings.Movement.MoveLeftKey);
+                    string backDisp = InputBindResolver.FormatBindDisplay(settings.Movement.MoveBackwardKey);
+                    string rightDisp = InputBindResolver.FormatBindDisplay(settings.Movement.MoveRightKey);
+                    string slideDisp = InputBindResolver.FormatBindDisplay(settings.Movement.SlideKey);
+                    string altSlideDisp = InputBindResolver.FormatBindDisplay(settings.Movement.AlternateSlideKey);
+                    string slideTxt = !string.IsNullOrWhiteSpace(settings.Movement.AlternateSlideKey) &&
+                                      altSlideDisp != "Unbound" &&
+                                      !string.Equals(altSlideDisp, slideDisp, StringComparison.OrdinalIgnoreCase)
+                        ? $"{slideDisp} / {altSlideDisp}"
+                        : slideDisp;
+                    string jumpDisp = InputBindResolver.FormatBindDisplay(settings.Movement.JumpKey);
+                    string slideMode = settings.Movement.ToggleSlide
+                        ? "Toggle Slide"
+                        : (settings.Movement.EasySlide ? "Easy Slide" : "Manual Hold Slide");
+
                     ThemePalette.TextColored(
                         ThemePalette.Sky,
-                        $"Controls: Move ({settings.Movement.MoveForwardKey}/{settings.Movement.MoveLeftKey}/{settings.Movement.MoveBackwardKey}/{settings.Movement.MoveRightKey}) · Slide ({settings.Movement.SlideKey}) · Jump ({settings.Movement.JumpKey})");
+                        $"Adapted Controls: Move ({fwdDisp}/{leftDisp}/{backDisp}/{rightDisp}) · Slide ({slideTxt}) · Jump ({jumpDisp})");
+                    ThemePalette.TextColored(
+                        ThemePalette.TextSecondary,
+                        string.Format(
+                            CultureInfo.InvariantCulture,
+                            "{0} · Auto Sprint {1} · Walk {2:F1} / Slide {3:F1} · Sens {4:F2} (X:{5:F2} Y:{6:F2})",
+                            slideMode,
+                            settings.Movement.AutoSprint ? "On" : "Off",
+                            settings.Movement.MoveSpeed,
+                            settings.Movement.SlideBoostSpeed,
+                            settings.Sensitivity,
+                            settings.SensitivityX,
+                            settings.SensitivityY));
                 }
                 ImGui.Spacing();
 

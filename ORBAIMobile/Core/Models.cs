@@ -70,10 +70,17 @@ public sealed record WeaponViewmodelSettings
 public sealed record TouchControlSettings
 {
     public double TouchSensitivity { get; init; } = 1.05;
+    public float SensitivityX { get; init; } = 1.0f;
+    public float SensitivityY { get; init; } = 1.0f;
+    public bool InvertY { get; init; } = false;
     public float AdsSensitivityMultiplier { get; init; } = 0.68f;
     public float AdsFovMultiplier { get; init; } = 0.76f;
+    public bool AdsModeToggle { get; init; } = true;
     public float MoveSpeed { get; init; } = 7.4f;
     public float SlideBoostSpeed { get; init; } = 14.2f;
+    public bool EasySlide { get; init; } = true;
+    public bool AutoSprint { get; init; } = true;
+    public bool LeftHandedControls { get; init; } = false;
     public bool AutoFireOnAds { get; init; } = false;
     public bool HapticsEnabled { get; init; } = true;
 }
@@ -96,6 +103,7 @@ public sealed record UserSettings
     public string SelectedMapId { get; init; } = "Auto";
     public SessionPlayMode PlayMode { get; init; } = SessionPlayMode.Ranked;
     public bool OverlayEnabled { get; init; } = false;
+    public string ActiveConfigProfileName { get; init; } = string.Empty;
     public CrosshairSettings Crosshair { get; init; } = new();
     public WeaponViewmodelSettings Weapon { get; init; } = new();
     public TouchControlSettings Controls { get; init; } = new();

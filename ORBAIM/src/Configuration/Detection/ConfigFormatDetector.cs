@@ -84,13 +84,13 @@ public static class ConfigFormatDetector
                 false);
         }
 
-        // 6. Plain key=value or key:value text
-        if (trimmed.Contains('\n') && (trimmed.Contains('=') || trimmed.Contains(':')))
+        // 6. Plain key=value, key:value, or INI section text
+        if (trimmed.Contains('=') || (trimmed.Contains('\n') && trimmed.Contains(':')))
         {
             return new FormatDetectionResult(
                 DetectedFormatKind.KeyValuePlainText,
-                0.75,
-                "Detected line-delimited key/value plain-text configuration.",
+                0.78,
+                "Detected key/value or INI plain-text configuration.",
                 false);
         }
 

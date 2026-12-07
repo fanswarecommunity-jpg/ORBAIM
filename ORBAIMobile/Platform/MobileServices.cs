@@ -48,7 +48,7 @@ public sealed class ApkFileProvider : ContentProvider
                 row[i] = cols[i] switch
                 {
                     IOpenableColumns.DisplayName => new Java.Lang.String(file.Name),
-                    IOpenableColumns.Size => new Java.Lang.Long(file.Length()),
+                    IOpenableColumns.Size => Java.Lang.Long.ValueOf(file.Length()),
                     _ => new Java.Lang.String(string.Empty)
                 };
             }
@@ -129,7 +129,7 @@ public static partial class MobileManifestLogic
                 ? $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}"
                 : $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}-{pre}";
         }
-        return "1.0.0-beta";
+        return "1.0.6";
     }
 
     public static bool TryParseSemver(string? raw, out Version parsed, out string prerelease)
@@ -309,11 +309,13 @@ public sealed class MobileUpdaterService : IDisposable
             return _cachedCatalog;
 
         string atomUrl = $"https://github.com/{_owner}/{_repo}/releases.atom";
+        bool atomSucceeded = false;
         try
         {
             using var resp = await _http.GetAsync(atomUrl);
             if (resp.IsSuccessStatusCode)
             {
+                atomSucceeded = true;
                 string xml = await resp.Content.ReadAsStringAsync();
                 var atomEntries = MobileManifestLogic.ParseReleasesAtom(xml, _owner, _repo);
                 if (atomEntries.Count > 0)
@@ -326,53 +328,65 @@ public sealed class MobileUpdaterService : IDisposable
         }
         catch { }
 
-        // Fallback API
-        using var apiReq = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{_owner}/{_repo}/releases?per_page=30");
-        apiReq.Headers.Accept.ParseAdd("application/vnd.github+json");
-        using var apiResp = await _http.SendAsync(apiReq);
-        apiResp.EnsureSuccessStatusCode();
-        string json = await apiResp.Content.ReadAsStringAsync();
-        var list = new List<MobileReleaseEntry>();
-        using var doc = JsonDocument.Parse(json);
-        if (doc.RootElement.ValueKind == JsonValueKind.Array)
+        // Fallback API (never throw raw 403 rate limit if releases.atom already responded cleanly)
+        try
         {
-            foreach (var rel in doc.RootElement.EnumerateArray())
+            using var apiReq = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{_owner}/{_repo}/releases?per_page=30");
+            apiReq.Headers.Accept.ParseAdd("application/vnd.github+json");
+            using var apiResp = await _http.SendAsync(apiReq);
+            if (!apiResp.IsSuccessStatusCode)
             {
-                if (rel.TryGetProperty("draft", out var dr) && dr.ValueKind == JsonValueKind.True) continue;
-                string tag = rel.TryGetProperty("tag_name", out var tg) ? tg.GetString() ?? "" : "";
-                if (!MobileManifestLogic.IsMobileTag(tag)) continue;
-                if (!MobileManifestLogic.TryParseSemver(tag, out var pv, out string pre)) continue;
-                bool isPre = (rel.TryGetProperty("prerelease", out var pr) && pr.ValueKind == JsonValueKind.True) || !string.IsNullOrWhiteSpace(pre);
-                string verLabel = string.IsNullOrWhiteSpace(pre) ? $"{pv.Major}.{pv.Minor}.{pv.Build}" : $"{pv.Major}.{pv.Minor}.{pv.Build}-{pre}";
-                string title = rel.TryGetProperty("name", out var nm) ? nm.GetString() ?? tag : tag;
-                string pub = rel.TryGetProperty("published_at", out var pb) ? pb.GetString() ?? "" : "";
-
-                string apkName = string.Empty, apkUrl = string.Empty, shaUrl = string.Empty;
-                long apkSize = 0;
-                if (rel.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+                if (atomSucceeded)
+                    return [];
+                apiResp.EnsureSuccessStatusCode();
+            }
+            string json = await apiResp.Content.ReadAsStringAsync();
+            var list = new List<MobileReleaseEntry>();
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var rel in doc.RootElement.EnumerateArray())
                 {
-                    foreach (var a in assets.EnumerateArray())
+                    if (rel.TryGetProperty("draft", out var dr) && dr.ValueKind == JsonValueKind.True) continue;
+                    string tag = rel.TryGetProperty("tag_name", out var tg) ? tg.GetString() ?? "" : "";
+                    if (!MobileManifestLogic.IsMobileTag(tag)) continue;
+                    if (!MobileManifestLogic.TryParseSemver(tag, out var pv, out string pre)) continue;
+                    bool isPre = (rel.TryGetProperty("prerelease", out var pr) && pr.ValueKind == JsonValueKind.True) || !string.IsNullOrWhiteSpace(pre);
+                    string verLabel = string.IsNullOrWhiteSpace(pre) ? $"{pv.Major}.{pv.Minor}.{pv.Build}" : $"{pv.Major}.{pv.Minor}.{pv.Build}-{pre}";
+                    string title = rel.TryGetProperty("name", out var nm) ? nm.GetString() ?? tag : tag;
+                    string pub = rel.TryGetProperty("published_at", out var pb) ? pb.GetString() ?? "" : "";
+
+                    string apkName = string.Empty, apkUrl = string.Empty, shaUrl = string.Empty;
+                    long apkSize = 0;
+                    if (rel.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
                     {
-                        string an = a.TryGetProperty("name", out var anp) ? anp.GetString() ?? "" : "";
-                        string au = a.TryGetProperty("browser_download_url", out var aup) ? aup.GetString() ?? "" : "";
-                        long asz = a.TryGetProperty("size", out var szp) && szp.TryGetInt64(out long s) ? s : 0;
-                        if (an.EndsWith(".apk", StringComparison.OrdinalIgnoreCase))
+                        foreach (var a in assets.EnumerateArray())
                         {
-                            apkName = an; apkUrl = au; apkSize = asz;
-                        }
-                        else if (an.Equals("SHA256SUMS-Android.txt", StringComparison.OrdinalIgnoreCase))
-                        {
-                            shaUrl = au;
+                            string an = a.TryGetProperty("name", out var anp) ? anp.GetString() ?? "" : "";
+                            string au = a.TryGetProperty("browser_download_url", out var aup) ? aup.GetString() ?? "" : "";
+                            long asz = a.TryGetProperty("size", out var szp) && szp.TryGetInt64(out long s) ? s : 0;
+                            if (an.EndsWith(".apk", StringComparison.OrdinalIgnoreCase))
+                            {
+                                apkName = an; apkUrl = au; apkSize = asz;
+                            }
+                            else if (an.Equals("SHA256SUMS-Android.txt", StringComparison.OrdinalIgnoreCase))
+                            {
+                                shaUrl = au;
+                            }
                         }
                     }
+                    if (!string.IsNullOrWhiteSpace(apkUrl))
+                        list.Add(new MobileReleaseEntry(tag, verLabel, title, pub, isPre, apkName, apkUrl, shaUrl, apkSize));
                 }
-                if (!string.IsNullOrWhiteSpace(apkUrl))
-                    list.Add(new MobileReleaseEntry(tag, verLabel, title, pub, isPre, apkName, apkUrl, shaUrl, apkSize));
             }
+            _cachedCatalog = list.OrderByDescending(r => r.VersionLabel, Comparer<string>.Create(MobileManifestLogic.CompareVersions)).ToList();
+            _cachedAtUtc = DateTime.UtcNow;
+            return _cachedCatalog;
         }
-        _cachedCatalog = list.OrderByDescending(r => r.VersionLabel, Comparer<string>.Create(MobileManifestLogic.CompareVersions)).ToList();
-        _cachedAtUtc = DateTime.UtcNow;
-        return _cachedCatalog;
+        catch when (atomSucceeded)
+        {
+            return [];
+        }
     }
 
     public async Task<MobileReleaseEntry?> CheckForUpdateAsync(bool includeBeta)

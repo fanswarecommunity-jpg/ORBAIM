@@ -11,6 +11,8 @@ namespace ORBAIMobile.Rendering;
 
 public sealed class ArenaGlRenderer : Java.Lang.Object, GLSurfaceView.IRenderer
 {
+    private const int GlCullFaceCap = 0x0B44;
+
     private readonly MobileTrainingEngine _engine;
     private readonly Func<UserSettings> _getSettings;
     private readonly Func<bool> _isAdsActive;
@@ -100,7 +102,7 @@ public sealed class ArenaGlRenderer : Java.Lang.Object, GLSurfaceView.IRenderer
         // 0. Sky Dome
         GLES30.GlDisable(GLES30.GlDepthTest);
         GLES30.GlDepthMask(false);
-        GLES30.GlDisable(GLES30.GlCullFace);
+        GLES30.GlDisable(GlCullFaceCap);
         GLES30.GlUseProgram(_skyProg);
         SetMatrix4(_skyProg, "uModel", Matrix4x4.CreateScale(95f) * Matrix4x4.CreateTranslation(camPos));
         SetMatrix4(_skyProg, "uView", view);
@@ -113,7 +115,7 @@ public sealed class ArenaGlRenderer : Java.Lang.Object, GLSurfaceView.IRenderer
 
         GLES30.GlDepthMask(true);
         GLES30.GlEnable(GLES30.GlDepthTest);
-        GLES30.GlEnable(GLES30.GlCullFace);
+        GLES30.GlEnable(GlCullFaceCap);
 
         // 1. Floor
         GLES30.GlUseProgram(_arenaProg);
@@ -198,7 +200,7 @@ public sealed class ArenaGlRenderer : Java.Lang.Object, GLSurfaceView.IRenderer
             DrawWeaponViewmodel(aspect, settings.Weapon, resolvedWeapon, ads, gridAccent);
         }
 
-        GLES30.GlDisable(GLES30.GlCullFace);
+        GLES30.GlDisable(GlCullFaceCap);
     }
 
     private void RenderMapEnvironment(ArenaMapDefinition map, Vector3 gridAccent, bool isHigh)
@@ -270,7 +272,7 @@ public sealed class ArenaGlRenderer : Java.Lang.Object, GLSurfaceView.IRenderer
 
         DrawLocal(new(r * 0.52f, r * 0.06f, r * 0.72f), new(r * 0.16f, r * 0.20f, r * 1.15f), new(0.08f, 0.10f, 0.15f), isThreat ? new(1f, 0.42f, 0.22f) : gridAccent * 0.4f, target.HitFlash * 0.4f);
         if (target.MuzzleFlashTimer > 0f)
-            DrawMesh(_sphereMesh, Matrix4x4.CreateScale(r * 0.36f) * Matrix4x4.CreateTranslation(new(r * 0.52f, r * 0.08f, r * 1.38f)) * botRoot, new(1f, 0.78f, 0.32f), new(1f, 0.55f, 0.15f) * 2f, 0.95f);
+            DrawMesh(_sphereMesh, Matrix4x4.CreateScale(r * 0.36f) * Matrix4x4.CreateTranslation(new Vector3(r * 0.52f, r * 0.08f, r * 1.38f)) * botRoot, new Vector3(1f, 0.78f, 0.32f), new Vector3(1f, 0.55f, 0.15f) * 2f, 0.95f);
 
         float headY = r * 1.18f;
         float headR = MobileTrainingEngine.GetBotHeadRadius(target);

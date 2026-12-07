@@ -58,6 +58,7 @@ public sealed class SettingsView
     private string? _capturingBindSlot;
     private string _selectedReleaseTag = string.Empty;
     private bool _confirmDowngradeOptIn;
+    private bool _hasPendingLiveSync;
 
     public bool IsCapturingKeybind => _capturingBindSlot is not null;
 
@@ -155,11 +156,13 @@ public sealed class SettingsView
                 "Left" => m with { MoveLeftKey = keyName },
                 "Right" => m with { MoveRightKey = keyName },
                 "Slide" => m with { SlideKey = keyName },
+                "AltSlide" => m with { AlternateSlideKey = keyName },
                 "Jump" => m with { JumpKey = keyName },
                 _ => m
             }
         };
         _capturingBindSlot = null;
+        _hasPendingLiveSync = true;
         return true;
     }
 
@@ -180,8 +183,12 @@ public sealed class SettingsView
         ReleaseCatalogSnapshot? releaseCatalog = null,
         Action? onFetchReleases = null,
         Action<ReleaseEntryInfo>? onInstallSpecificRelease = null,
-        Action<bool>? onBetaChannelChanged = null)
+        Action<bool>? onBetaChannelChanged = null,
+        Action<UserSettings>? onLiveSettingsChanged = null)
     {
+        var draftBeforeRender = _draft;
+        bool resetClicked = false;
+
         if (_savedBannerTimer > 0f)
             _savedBannerTimer = MathF.Max(0f, _savedBannerTimer - deltaSeconds);
 
@@ -212,6 +219,7 @@ public sealed class SettingsView
         {
             _draft = new UserSettings();
             _capturingBindSlot = null;
+            resetClicked = true;
             onLiveCrosshairChanged?.Invoke(_draft.Crosshair);
             onSaveSettings(_draft);
             _savedBannerTimer = 2.5f;
@@ -351,6 +359,15 @@ public sealed class SettingsView
         }
         ImGui.EndChild();
         ImGui.PopStyleColor();
+
+        if (!resetClicked && (_hasPendingLiveSync || _draft != draftBeforeRender) && onLiveSettingsChanged is not null)
+        {
+            _hasPendingLiveSync = false;
+            bool geometryChanged = !string.Equals(_draft.DisplayMode, draftBeforeRender.DisplayMode, StringComparison.Ordinal) ||
+                                   !string.Equals(_draft.Resolution, draftBeforeRender.Resolution, StringComparison.Ordinal);
+            if (!geometryChanged)
+                onLiveSettingsChanged(_draft);
+        }
     }
 
     private void RenderAppearanceSection(FormGrid form)
@@ -742,12 +759,45 @@ public sealed class SettingsView
 
     private void RenderInputSection(ImGuiController imgui, FormGrid form, Vector4 softAccent)
     {
+        if (!string.IsNullOrWhiteSpace(_draft.ActiveConfigProfileName))
+        {
+            ImGui.SetCursorPosX(form.StartX);
+            ThemePalette.TextColored(ThemePalette.Emerald, $"Active Config Profile: {_draft.ActiveConfigProfileName}");
+            ImGui.SameLine(0f, 12f);
+            if (ThemePalette.SecondaryButton("Clear Profile Tag", new Vector2(128f, 24f)))
+                _draft = _draft with { ActiveConfigProfileName = string.Empty };
+            ImGui.Dummy(new Vector2(0, 4f));
+        }
+
         float sens = (float)_draft.Sensitivity;
         form.DrawRowLabel("Base Hipfire Sensitivity");
         ImGui.SetNextItemWidth(form.SliderW);
         if (ImGui.SliderFloat("##Base Hipfire Sensitivity", ref sens, 0.05f, 5.0f, " "))
             _draft = _draft with { Sensitivity = Math.Round(sens, 3) };
         form.DrawValuePill(imgui, string.Format(CultureInfo.InvariantCulture, "{0:F2}", sens));
+
+        float sensX = (float)_draft.SensitivityX;
+        form.DrawRowLabel("Horizontal Sensitivity Scale (X)");
+        ImGui.SetNextItemWidth(form.SliderW);
+        if (ImGui.SliderFloat("##Horizontal Sensitivity Scale (X)", ref sensX, 0.10f, 3.00f, " "))
+            _draft = _draft with { SensitivityX = Math.Round(sensX, 2) };
+        form.DrawValuePill(imgui, string.Format(CultureInfo.InvariantCulture, "{0:F2}x", sensX));
+
+        float sensY = (float)_draft.SensitivityY;
+        form.DrawRowLabel("Vertical Sensitivity Scale (Y)");
+        ImGui.SetNextItemWidth(form.SliderW);
+        if (ImGui.SliderFloat("##Vertical Sensitivity Scale (Y)", ref sensY, 0.10f, 3.00f, " "))
+            _draft = _draft with { SensitivityY = Math.Round(sensY, 2) };
+        form.DrawValuePill(imgui, string.Format(CultureInfo.InvariantCulture, "{0:F2}x", sensY));
+
+        ImGui.SetCursorPosX(form.StartX);
+        bool invertX = _draft.InvertX;
+        if (ImGui.Checkbox("Invert Look X", ref invertX))
+            _draft = _draft with { InvertX = invertX };
+        ImGui.SameLine(0f, 20f);
+        bool invertY = _draft.InvertY;
+        if (ImGui.Checkbox("Invert Look Y", ref invertY))
+            _draft = _draft with { InvertY = invertY };
 
         int dpi = _draft.Dpi;
         form.DrawRowLabel("Mouse DPI");
@@ -763,7 +813,7 @@ public sealed class SettingsView
         form.DrawValuePill(imgui, string.Format(CultureInfo.InvariantCulture, "{0:F0}°", MathF.Round(fov)));
 
         ImGui.Dummy(new Vector2(0, 6f));
-        double cm360 = MouseSensitivityConverter.ComputeCmPer360(_draft.Sensitivity, _draft.Dpi);
+        double cm360 = MouseSensitivityConverter.ComputeCmPer360(_draft.Sensitivity * _draft.SensitivityX, _draft.Dpi);
         ImGui.SetCursorPosX(form.StartX);
         ImGui.PushFont(imgui.MonoFont);
         ThemePalette.TextWrappedColored(
@@ -783,7 +833,7 @@ public sealed class SettingsView
         ImGui.Dummy(new Vector2(0, 8f));
 
         ImGui.SetCursorPosX(form.StartX);
-        ThemePalette.TextColored(softAccent, "Movement & Slide Keybinds (Combat Scenarios)");
+        ThemePalette.TextColored(softAccent, "Movement & Slide Controls (Tactical Slide & Combat)");
         ImGui.Dummy(new Vector2(0, 4f));
 
         var mv = _draft.Movement;
@@ -791,17 +841,35 @@ public sealed class SettingsView
         DrawKeybindRow(form, "Move Backward", "Backward", mv.MoveBackwardKey);
         DrawKeybindRow(form, "Move Left", "Left", mv.MoveLeftKey);
         DrawKeybindRow(form, "Move Right", "Right", mv.MoveRightKey);
-        DrawKeybindRow(form, "Slide", "Slide", mv.SlideKey);
+        DrawKeybindRow(form, "Primary Slide", "Slide", mv.SlideKey);
+        DrawKeybindRow(form, "Alternate Slide", "AltSlide", mv.AlternateSlideKey);
         DrawKeybindRow(form, "Jump", "Jump", mv.JumpKey);
 
-        float moveSpd = mv.MoveSpeed;
+        ImGui.Dummy(new Vector2(0, 2f));
+        ImGui.SetCursorPosX(form.StartX);
+        bool easySlide = mv.EasySlide;
+        if (ImGui.Checkbox("Easy Slide (Tap triggers full kinetic slide lunge without holding)", ref easySlide))
+            _draft = _draft with { Movement = _draft.Movement with { EasySlide = easySlide } };
+
+        ImGui.SetCursorPosX(form.StartX);
+        bool toggleSlide = mv.ToggleSlide;
+        if (ImGui.Checkbox("Toggle Slide / Crouch (Press again to cancel active slide)", ref toggleSlide))
+            _draft = _draft with { Movement = _draft.Movement with { ToggleSlide = toggleSlide } };
+
+        ImGui.SetCursorPosX(form.StartX);
+        bool autoSprint = mv.AutoSprint;
+        if (ImGui.Checkbox("Auto Sprint (Full tactical run speed by default)", ref autoSprint))
+            _draft = _draft with { Movement = _draft.Movement with { AutoSprint = autoSprint } };
+
+        ImGui.Dummy(new Vector2(0, 4f));
+        float moveSpd = _draft.Movement.MoveSpeed;
         form.DrawRowLabel("Walk Speed (m/s)");
         ImGui.SetNextItemWidth(form.SliderW);
         if (ImGui.SliderFloat("##Walk Speed (m/s)", ref moveSpd, 4.5f, 12.0f, " "))
-            _draft = _draft with { Movement = mv with { MoveSpeed = MathF.Round(moveSpd, 1) } };
-        form.DrawValuePill(imgui, string.Format(CultureInfo.InvariantCulture, "{0:F1}", mv.MoveSpeed));
+            _draft = _draft with { Movement = _draft.Movement with { MoveSpeed = MathF.Round(moveSpd, 1) } };
+        form.DrawValuePill(imgui, string.Format(CultureInfo.InvariantCulture, "{0:F1}", _draft.Movement.MoveSpeed));
 
-        float slideSpd = mv.SlideBoostSpeed;
+        float slideSpd = _draft.Movement.SlideBoostSpeed;
         form.DrawRowLabel("Slide Boost Speed (m/s)");
         ImGui.SetNextItemWidth(form.SliderW);
         if (ImGui.SliderFloat("##Slide Boost Speed (m/s)", ref slideSpd, 9.0f, 20.0f, " "))

@@ -57,7 +57,7 @@ public sealed class MobileCrosshairOverlayService : Service
     {
         try
         {
-            string dbPath = Path.Combine(FilesDir!.AbsolutePath, "orbaim.db");
+            string dbPath = System.IO.Path.Combine(FilesDir!.AbsolutePath, "orbaim.db");
             using var db = new MobileDb(dbPath);
             _current = db.LoadSettings().Crosshair;
         }

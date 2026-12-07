@@ -74,21 +74,29 @@ public static class ConfigStructureParser
             }
         }
 
-        // 2. Plain text key=value / key:value fallback
+        // 2. Plain text key=value / key:value / INI fallback
         var plainEntries = new List<ParsedConfigEntry>();
         int lineIdx = 0;
+        string currentSection = string.Empty;
         foreach (string rawLine in trimmed.Split('\n'))
         {
             string line = rawLine.Trim();
-            if (string.IsNullOrEmpty(line) || line.StartsWith('#') || line.StartsWith("//"))
+            if (string.IsNullOrEmpty(line) || line.StartsWith('#') || line.StartsWith(';') || line.StartsWith("//"))
                 continue;
+
+            if (line.StartsWith('[') && line.EndsWith(']') && !line.Contains('='))
+            {
+                currentSection = line[1..^1].Trim();
+                continue;
+            }
 
             int sep = line.IndexOf('=');
             if (sep < 0) sep = line.IndexOf(':');
             if (sep <= 0)
                 return new ParseResult(false, "UnrecognizedText", [], $"Could not parse line: {line}");
 
-            string k = line[..sep].Trim().Trim('"');
+            string rawKey = line[..sep].Trim().Trim('"');
+            string k = string.IsNullOrEmpty(currentSection) ? rawKey : rawKey;
             string v = line[(sep + 1)..].Trim().Trim('"');
             var (valType, parsedObj, isNullLike) = ClassifyScalarString(v);
             plainEntries.Add(new ParsedConfigEntry(lineIdx++, k, parsedObj, v, valType, isNullLike));

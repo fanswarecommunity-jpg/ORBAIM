@@ -217,6 +217,12 @@ public sealed class RankAndUpdaterTests
                 <title>ORBAIMobile 1.0.0-beta</title>
               </entry>
               <entry>
+                <id>tag:github.com,2008:Repository/1/ORBAIMOBILE-1.0.6</id>
+                <updated>2026-12-07T09:10:00Z</updated>
+                <link rel="alternate" type="text/html" href="https://github.com/fanswarecommunity-jpg/ORBAIM/releases/tag/ORBAIMOBILE-1.0.6"/>
+                <title>ORBAIMobile 1.0.6</title>
+              </entry>
+              <entry>
                 <id>tag:github.com,2008:Repository/1/v1.0.5</id>
                 <updated>2026-12-06T09:00:00Z</updated>
                 <link rel="alternate" type="text/html" href="https://github.com/fanswarecommunity-jpg/ORBAIM/releases/tag/v1.0.5"/>

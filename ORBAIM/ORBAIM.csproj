@@ -12,9 +12,9 @@
     <RootNamespace>ORBAIM</RootNamespace>
     <ApplicationTitle>ORBAIM</ApplicationTitle>
     <ApplicationIcon>Resources\orbaim.ico</ApplicationIcon>
-    <Version>1.0.5-beta</Version>
-    <AssemblyVersion>1.0.5.0</AssemblyVersion>
-    <FileVersion>1.0.5.0</FileVersion>
+    <Version>1.0.6</Version>
+    <AssemblyVersion>1.0.6.0</AssemblyVersion>
+    <FileVersion>1.0.6.0</FileVersion>
     <Authors>ORBAIM Project</Authors>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
@@ -28,6 +28,7 @@
     <PackageReference Include="OpenTK" Version="4.9.3" />
     <PackageReference Include="ImGui.NET" Version="1.91.0.1" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.2" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.11" />
   </ItemGroup>
 
   <ItemGroup>

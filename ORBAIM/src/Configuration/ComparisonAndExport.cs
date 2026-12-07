@@ -92,6 +92,16 @@ namespace ORBAIM.Configuration.Export
             return JsonSerializer.Serialize(pairs, new JsonSerializerOptions { WriteIndented = true });
         }
 
+        public static string EncodeRobloxRivals(IReadOnlyList<ParsedConfigEntry> entries)
+        {
+            var pairs = entries.Select(e => new object?[] { e.Key, e.RawValue }).ToList();
+            string compactJson = JsonSerializer.Serialize(pairs);
+            char[] encoded = new char[compactJson.Length];
+            for (int i = 0; i < compactJson.Length; i++)
+                encoded[compactJson.Length - 1 - i] = (char)(compactJson[i] + 1);
+            return new string(encoded);
+        }
+
         public static string BuildNormalizedJson(IReadOnlyList<AnalyzedConfigField> fields)
         {
             var payload = new

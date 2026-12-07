@@ -15,7 +15,10 @@ public readonly record struct MoveInputState(
     bool JumpPressed,
     float MoveSpeed = 7.4f,
     float SlideBoostSpeed = 14.2f,
-    TrainingWeaponKind ActiveWeapon = TrainingWeaponKind.AssaultRifle);
+    TrainingWeaponKind ActiveWeapon = TrainingWeaponKind.AssaultRifle,
+    bool EasySlide = true,
+    bool ToggleSlide = false,
+    bool AutoSprint = true);
 
 public sealed class SessionMetrics
 {
@@ -322,18 +325,32 @@ public sealed class TrainingEngine
         if (wishDir.LengthSquared > 0.001f)
             wishDir = Vector3.Normalize(wishDir);
 
-        float walkSpeed = Math.Clamp(moveInput.MoveSpeed, 3.5f, 14.0f);
+        float baseWalkSpeed = Math.Clamp(moveInput.MoveSpeed, 3.5f, 14.0f);
+        float walkSpeed = moveInput.AutoSprint ? baseWalkSpeed : MathF.Max(3.2f, baseWalkSpeed * 0.72f);
         float slideSpeed = Math.Clamp(moveInput.SlideBoostSpeed, 8.0f, 22.0f);
+        float slideDuration = moveInput.EasySlide ? 0.62f : 0.56f;
 
-        // Trigger Kinetic Slide
-        if (moveInput.SlidePressed && !IsSliding && SlideCooldownTimer <= 0f)
+        // Toggle-slide cancel when already sliding
+        if (moveInput.ToggleSlide && moveInput.SlidePressed && IsSliding)
         {
-            IsSliding = true;
-            SlideTimer = 0.58f;
-            SlideCooldownTimer = 0.82f;
-            _slideDir = wishDir.LengthSquared > 0.01f ? wishDir : forwardXZ;
-            _playerHorizontalVel = _slideDir * slideSpeed;
-            SlideOccurred?.Invoke();
+            IsSliding = false;
+            SlideTimer = 0f;
+        }
+        // Trigger Kinetic Slide
+        else if (moveInput.SlidePressed && !IsSliding && SlideCooldownTimer <= 0f)
+        {
+            bool canManualSlide = moveInput.EasySlide ||
+                                  wishDir.LengthSquared > 0.01f ||
+                                  _playerHorizontalVel.Length > walkSpeed * 0.40f;
+            if (canManualSlide)
+            {
+                IsSliding = true;
+                SlideTimer = slideDuration;
+                SlideCooldownTimer = moveInput.EasySlide ? 0.68f : 0.85f;
+                _slideDir = wishDir.LengthSquared > 0.01f ? wishDir : forwardXZ;
+                _playerHorizontalVel = _slideDir * slideSpeed;
+                SlideOccurred?.Invoke();
+            }
         }
 
         // Jump (works while running or as slide-jump cancel!)
@@ -354,8 +371,9 @@ public sealed class TrainingEngine
             float decay = MathF.Exp(-2.25f * dt);
             _playerHorizontalVel = _playerHorizontalVel * decay + wishDir * (2.6f * dt);
 
-            float elapsedSlide = 0.58f - SlideTimer;
-            if (SlideTimer <= 0f || (!moveInput.SlideHeld && elapsedSlide > 0.24f))
+            float elapsedSlide = slideDuration - SlideTimer;
+            bool releaseCancels = !moveInput.EasySlide && !moveInput.ToggleSlide && !moveInput.SlideHeld && elapsedSlide > 0.16f;
+            if (SlideTimer <= 0f || releaseCancels)
             {
                 IsSliding = false;
                 SlideTimer = 0f;

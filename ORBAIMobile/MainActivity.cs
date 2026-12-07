@@ -46,6 +46,8 @@ public sealed class MainActivity : Activity
     private string _rawConfigInput = string.Empty;
     private string _decodedJsonDraft = string.Empty;
     private string _reencodedOutput = string.Empty;
+    private string _profileNameDraft = "Roblox Rivals Mobile";
+    private string _configApplyStatus = string.Empty;
     private MobileOnlineSnapshot? _onlineSnapshot;
     private bool _onlineLoading;
     private IReadOnlyList<MobileReleaseEntry> _releaseCatalog = [];
@@ -56,7 +58,7 @@ public sealed class MainActivity : Activity
     {
         base.OnCreate(savedInstanceState);
 
-        string dbPath = Path.Combine(FilesDir!.AbsolutePath, "orbaim.db");
+        string dbPath = System.IO.Path.Combine(FilesDir!.AbsolutePath, "orbaim.db");
         _db = new MobileDb(dbPath);
         _settings = _db.LoadSettings();
 
@@ -219,7 +221,8 @@ public sealed class MainActivity : Activity
                     var outcome = _db.SaveSessionWithRank(metrics, cfg, acReport, mode);
                     RunOnUiThread(() => cb(outcome.IsPersonalBest, outcome.EloOutcome));
                 },
-                () => NavigateTo(NavSection.Training));
+                () => NavigateTo(NavSection.Training),
+                () => _db.GetSavedProfiles());
             _contentArea.AddView(_arenaView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
             return;
         }
@@ -469,17 +472,19 @@ public sealed class MainActivity : Activity
     private void BuildConfigLabView(LinearLayout root)
     {
         var card = MakeCard("#11182B", "#2E3B63");
-        card.AddView(MakeText("ROBLOX RIVALS / GAME CONFIG DECODER", 13, "#818CF8", true));
+        card.AddView(MakeText("ROBLOX RIVALS / GAME CONFIG DECODER & APPLIER", 13, "#818CF8", true));
 
-        var rawEdit = new EditText(this) { Text = _rawConfigInput, Hint = "Paste Roblox Rivals encoded string, Base64, Hex, or JSON..." };
+        var rawEdit = new EditText(this) { Text = _rawConfigInput, Hint = "Paste Roblox Rivals encoded string, Base64, Hex, INI, or JSON..." };
         rawEdit.SetTextColor(Android.Graphics.Color.White);
         rawEdit.SetMinLines(3);
         card.AddView(rawEdit);
 
         var btnRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-        var decBtn = MakeButton("Decode Config", "#4F46E5", "#FFFFFF", 12f);
-        var encBtn = MakeButton("Re-Encode Rivals", "#0369A1", "#FFFFFF", 12f);
-        btnRow.AddView(decBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f) { RightMargin = Dp(6) });
+        var decBtn = MakeButton("Decode", "#4F46E5", "#FFFFFF", 12f);
+        var sampleBtn = MakeButton("Load Rivals Sample", "#334155", "#E2E8F0", 12f);
+        var encBtn = MakeButton("Re-Encode", "#0369A1", "#FFFFFF", 12f);
+        btnRow.AddView(decBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f) { RightMargin = Dp(4) });
+        btnRow.AddView(sampleBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1.2f) { RightMargin = Dp(4) });
         btnRow.AddView(encBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
         card.AddView(btnRow);
 
@@ -488,12 +493,34 @@ public sealed class MainActivity : Activity
         outEdit.SetMinLines(4);
         card.AddView(outEdit);
 
+        var nameEdit = new EditText(this) { Text = _profileNameDraft, Hint = "Profile Name" };
+        nameEdit.SetTextColor(Android.Graphics.Color.White);
+        card.AddView(nameEdit);
+
+        var actRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        var applyBtn = MakeButton("Apply to ORBAIMobile & Combat", "#059669", "#FFFFFF", 12f);
+        var saveProfBtn = MakeButton("Save Profile", "#4338CA", "#FFFFFF", 12f);
+        actRow.AddView(applyBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1.4f) { RightMargin = Dp(6) });
+        actRow.AddView(saveProfBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+        card.AddView(actRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { TopMargin = Dp(4) });
+
         decBtn.Click += (_, _) =>
         {
             _rawConfigInput = rawEdit.Text ?? string.Empty;
             _lastDecode = ConfigLabDecoder.Decode(_rawConfigInput);
             _decodedJsonDraft = _lastDecode.PrettyJson;
             _reencodedOutput = string.Empty;
+            _configApplyStatus = string.Empty;
+            RenderCurrentTab();
+        };
+        sampleBtn.Click += (_, _) =>
+        {
+            _rawConfigInput = ConfigLabDecoder.SampleRivalsEncoded;
+            _lastDecode = ConfigLabDecoder.Decode(_rawConfigInput);
+            _decodedJsonDraft = _lastDecode.PrettyJson;
+            _reencodedOutput = string.Empty;
+            _profileNameDraft = "Roblox Rivals Sample";
+            _configApplyStatus = "Loaded encoded Roblox Rivals preset.";
             RenderCurrentTab();
         };
         encBtn.Click += (_, _) =>
@@ -503,6 +530,48 @@ public sealed class MainActivity : Activity
             CopyToClipboard("Rivals Config", _reencodedOutput);
             RenderCurrentTab();
         };
+        applyBtn.Click += (_, _) =>
+        {
+            _profileNameDraft = string.IsNullOrWhiteSpace(nameEdit.Text) ? "Custom Config" : nameEdit.Text.Trim();
+            string candidate = !string.IsNullOrWhiteSpace(outEdit.Text) ? outEdit.Text! : (rawEdit.Text ?? string.Empty);
+            var dec = ConfigLabDecoder.Decode(candidate);
+            if (!dec.Success && _lastDecode is { Success: true })
+                dec = _lastDecode;
+            if (!dec.Success)
+            {
+                _configApplyStatus = "Decode a valid configuration first before applying.";
+                RenderCurrentTab();
+                return;
+            }
+            _lastDecode = dec;
+            var res = MobileConfigApplier.Apply(dec, _settings, _profileNameDraft);
+            SaveSettings(res.UpdatedSettings);
+            _configApplyStatus = res.AppliedChanges.Count > 0
+                ? $"Applied '{res.ProfileName}': {string.Join(", ", res.AppliedChanges.Take(5))}"
+                : $"Applied '{res.ProfileName}' (profile active).";
+            RenderCurrentTab();
+        };
+        saveProfBtn.Click += (_, _) =>
+        {
+            _profileNameDraft = string.IsNullOrWhiteSpace(nameEdit.Text) ? "Roblox Rivals Profile" : nameEdit.Text.Trim();
+            _rawConfigInput = rawEdit.Text ?? _rawConfigInput;
+            string jsonToSave = !string.IsNullOrWhiteSpace(_decodedJsonDraft) ? _decodedJsonDraft : (outEdit.Text ?? string.Empty);
+            var dec = ConfigLabDecoder.Decode(string.IsNullOrWhiteSpace(jsonToSave) ? _rawConfigInput : jsonToSave);
+            if (!dec.Success)
+            {
+                _configApplyStatus = "Cannot save profile: decode valid config first.";
+                RenderCurrentTab();
+                return;
+            }
+            _lastDecode = dec;
+            _decodedJsonDraft = dec.PrettyJson;
+            _db.SaveConfigProfile(_profileNameDraft, dec.DetectedFormat, _rawConfigInput, dec.PrettyJson, dec.Fields.Count);
+            _configApplyStatus = $"Saved profile '{_profileNameDraft}' ({dec.Fields.Count} keys) to SQLite.";
+            RenderCurrentTab();
+        };
+
+        if (!string.IsNullOrEmpty(_configApplyStatus))
+            card.AddView(MakeText(_configApplyStatus, 12, "#34D399", true));
 
         if (_lastDecode is not null)
         {
@@ -511,6 +580,47 @@ public sealed class MainActivity : Activity
                 card.AddView(MakeText($"• {f.Key} = {f.Value}  —  {f.Explanation}", 11, "#94A3B8"));
         }
         root.AddView(card, CardMargin());
+
+        var profiles = _db.GetSavedProfiles();
+        var profCard = MakeCard("#11182B", "#26324E");
+        profCard.AddView(MakeText($"SAVED CONFIG PROFILES ({profiles.Count})", 13, "#818CF8", true));
+        if (profiles.Count == 0)
+            profCard.AddView(MakeText("No saved profiles yet. Decode or load sample above and tap 'Save Profile'.", 12, "#94A3B8"));
+        foreach (var prof in profiles)
+        {
+            bool isActive = string.Equals(_settings.ActiveConfigProfileName, prof.Name, StringComparison.OrdinalIgnoreCase);
+            profCard.AddView(MakeText($"{prof.Name} ({prof.FieldCount} keys){(isActive ? " · ACTIVE" : "")}", 13, isActive ? "#34D399" : "#E2E8F0", true));
+            var pRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+            var useBtn = MakeButton("Apply", "#059669", "#FFFFFF", 11f);
+            var loadBtn = MakeButton("Inspect", "#334155", "#FFFFFF", 11f);
+            var delBtn = MakeButton("Delete", "#7F1D1D", "#FFFFFF", 11f);
+            useBtn.Click += (_, _) =>
+            {
+                var res = MobileConfigApplier.ApplyFromProfile(prof, _settings);
+                SaveSettings(res.UpdatedSettings);
+                _configApplyStatus = $"Applied profile '{prof.Name}' ({res.AppliedChanges.Count} updated settings).";
+                RenderCurrentTab();
+            };
+            loadBtn.Click += (_, _) =>
+            {
+                _profileNameDraft = prof.Name;
+                _rawConfigInput = string.IsNullOrWhiteSpace(prof.OriginalText) ? prof.DecodedJson : prof.OriginalText;
+                _lastDecode = ConfigLabDecoder.Decode(string.IsNullOrWhiteSpace(prof.DecodedJson) ? _rawConfigInput : prof.DecodedJson);
+                _decodedJsonDraft = _lastDecode.PrettyJson;
+                _reencodedOutput = string.Empty;
+                RenderCurrentTab();
+            };
+            delBtn.Click += (_, _) =>
+            {
+                _db.DeleteConfigProfile(prof.Id);
+                RenderCurrentTab();
+            };
+            pRow.AddView(useBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f) { RightMargin = Dp(4) });
+            pRow.AddView(loadBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f) { RightMargin = Dp(4) });
+            pRow.AddView(delBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+            profCard.AddView(pRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { BottomMargin = Dp(8) });
+        }
+        root.AddView(profCard, CardMargin());
     }
 
     private void BuildStatsView(LinearLayout root)
@@ -528,13 +638,46 @@ public sealed class MainActivity : Activity
     private void BuildSettingsView(LinearLayout root)
     {
         var ctrlCard = MakeCard("#11182B", "#2E3B63");
-        ctrlCard.AddView(MakeText("TOUCH CONTROLS & CAMERA", 13, "#818CF8", true));
-        AddSlider(ctrlCard, $"Touch Sensitivity ({_settings.Controls.TouchSensitivity:F2})", 30, 300, (int)(_settings.Controls.TouchSensitivity * 100),
+        ctrlCard.AddView(MakeText("TOUCH CONTROLS, MOVEMENT & CAMERA", 13, "#818CF8", true));
+        if (!string.IsNullOrWhiteSpace(_settings.ActiveConfigProfileName))
+        {
+            ctrlCard.AddView(MakeText($"Active Config Profile: {_settings.ActiveConfigProfileName}", 12, "#34D399", true));
+            var clearTagBtn = MakeButton("Clear Active Profile Tag", "#1E293B", "#CBD5E1", 11f);
+            clearTagBtn.Click += (_, _) => { SaveSettings(_settings with { ActiveConfigProfileName = string.Empty }); RenderCurrentTab(); };
+            ctrlCard.AddView(clearTagBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { BottomMargin = Dp(6) });
+        }
+
+        AddSlider(ctrlCard, $"Touch Sensitivity ({_settings.Controls.TouchSensitivity:F2})", 25, 400, (int)(_settings.Controls.TouchSensitivity * 100),
             v => SaveSettings(_settings with { Controls = _settings.Controls with { TouchSensitivity = v / 100.0 } }));
+        AddSlider(ctrlCard, $"Horizontal Sensitivity X ({_settings.Controls.SensitivityX:F2}x)", 25, 300, (int)(_settings.Controls.SensitivityX * 100),
+            v => SaveSettings(_settings with { Controls = _settings.Controls with { SensitivityX = v / 100f } }));
+        AddSlider(ctrlCard, $"Vertical Sensitivity Y ({_settings.Controls.SensitivityY:F2}x)", 25, 300, (int)(_settings.Controls.SensitivityY * 100),
+            v => SaveSettings(_settings with { Controls = _settings.Controls with { SensitivityY = v / 100f } }));
         AddSlider(ctrlCard, $"Field of View ({_settings.Fov:F0}°)", 70, 120, (int)_settings.Fov,
             v => SaveSettings(_settings with { Fov = v }));
+        AddSlider(ctrlCard, $"ADS Sensitivity Ratio ({_settings.Controls.AdsSensitivityMultiplier:F2}x)", 20, 150, (int)(_settings.Controls.AdsSensitivityMultiplier * 100),
+            v => SaveSettings(_settings with { Controls = _settings.Controls with { AdsSensitivityMultiplier = v / 100f } }));
+        AddSlider(ctrlCard, $"ADS FOV Multiplier ({_settings.Controls.AdsFovMultiplier:F2}x)", 45, 98, (int)(_settings.Controls.AdsFovMultiplier * 100),
+            v => SaveSettings(_settings with { Controls = _settings.Controls with { AdsFovMultiplier = v / 100f } }));
+        AddSlider(ctrlCard, $"Walk / Sprint Move Speed ({_settings.Controls.MoveSpeed:F1})", 45, 120, (int)(_settings.Controls.MoveSpeed * 10),
+            v => SaveSettings(_settings with { Controls = _settings.Controls with { MoveSpeed = v / 10f } }));
+        AddSlider(ctrlCard, $"Slide Boost Speed ({_settings.Controls.SlideBoostSpeed:F1})", 85, 220, (int)(_settings.Controls.SlideBoostSpeed * 10),
+            v => SaveSettings(_settings with { Controls = _settings.Controls with { SlideBoostSpeed = v / 10f } }));
         AddSlider(ctrlCard, $"Audio Volume ({(int)(_settings.MasterVolume * 100)}%)", 0, 100, (int)(_settings.MasterVolume * 100),
             v => SaveSettings(_settings with { MasterVolume = v / 100f }));
+
+        AddSwitch(ctrlCard, "Easy Slide (One-Tap Forward Lunge vs Hold)", _settings.Controls.EasySlide,
+            ch => SaveSettings(_settings with { Controls = _settings.Controls with { EasySlide = ch } }));
+        AddSwitch(ctrlCard, "Auto Sprint (Full Walk Speed in Combat)", _settings.Controls.AutoSprint,
+            ch => SaveSettings(_settings with { Controls = _settings.Controls with { AutoSprint = ch } }));
+        AddSwitch(ctrlCard, "Invert Touch Pitch (Y-Axis)", _settings.Controls.InvertY,
+            ch => SaveSettings(_settings with { Controls = _settings.Controls with { InvertY = ch } }));
+        AddSwitch(ctrlCard, "Toggle ADS (Off = Hold ADS Button)", _settings.Controls.AdsModeToggle,
+            ch => SaveSettings(_settings with { Controls = _settings.Controls with { AdsModeToggle = ch } }));
+        AddSwitch(ctrlCard, "Auto-Fire While ADS Held", _settings.Controls.AutoFireOnAds,
+            ch => SaveSettings(_settings with { Controls = _settings.Controls with { AutoFireOnAds = ch } }));
+        AddSwitch(ctrlCard, "Left-Handed Touch Controls (Mirror HUD)", _settings.Controls.LeftHandedControls,
+            ch => SaveSettings(_settings with { Controls = _settings.Controls with { LeftHandedControls = ch } }));
         root.AddView(ctrlCard, CardMargin());
 
         var updCard = MakeCard("#11182B", "#F59E0B");
@@ -615,6 +758,15 @@ public sealed class MainActivity : Activity
         parent.AddView(seek);
     }
 
+    private void AddSwitch(LinearLayout parent, string label, bool checkedState, Action<bool> onChanged)
+    {
+        var sw = new Android.Widget.Switch(this) { Text = label, Checked = checkedState };
+        sw.SetTextColor(Android.Graphics.Color.Rgb(226, 232, 240));
+        sw.TextSize = 12.5f;
+        sw.CheckedChange += (_, ev) => onChanged(ev.IsChecked);
+        parent.AddView(sw, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { TopMargin = Dp(4) });
+    }
+
     private void CopyToClipboard(string label, string text)
     {
         var cm = GetSystemService(ClipboardService)?.JavaCast<ClipboardManager>();
@@ -629,7 +781,7 @@ public sealed class MainActivity : Activity
         l.SetPadding(Dp(14), Dp(12), Dp(14), Dp(12));
         var d = new Android.Graphics.Drawables.GradientDrawable();
         d.SetColor(ColorUtils.ParseArgb(bgHex));
-        d.SetStroke(Dp(1), ColorUtils.ParseArgb(borderHex));
+        d.SetStroke(Dp(1), Android.Content.Res.ColorStateList.ValueOf(new Android.Graphics.Color(ColorUtils.ParseArgb(borderHex))));
         d.SetCornerRadius(Dp(10));
         l.Background = d;
         return l;
@@ -661,7 +813,8 @@ public sealed class MainActivity : Activity
 
     private Button MakeButton(string text, string bgHex, string fgHex, float sp)
     {
-        var b = new Button(this) { Text = text, AllCaps = false };
+        var b = new Button(this) { Text = text };
+        b.SetAllCaps(false);
         b.TextSize = sp;
         b.SetTextColor(new Android.Graphics.Color(ColorUtils.ParseArgb(fgHex)));
         var d = new Android.Graphics.Drawables.GradientDrawable();

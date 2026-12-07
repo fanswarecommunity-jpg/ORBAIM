@@ -241,4 +241,44 @@ public sealed class TrainingEngineTests
         // Center crate occupies z = [-12.2, -10.8] and x = [-1.3, 1.3], so moving along x=0 must stop in front of z = -10.8 + PlayerRadius
         Assert.True(engine.PlayerPosition.Z >= -10.85f);
     }
+
+    [Fact]
+    public void TacticalSlideCombat_AdaptsToConfig_EasySlideToggleSlideAutoSprintAndSpeed()
+    {
+        var combat = ScenarioPresets.All.Single(s => s.Kind == ScenarioKind.TacticalSlideCombat);
+
+        // 1. AutoSprint = true covers more distance than AutoSprint = false for identical MoveSpeed
+        var sprintEngine = new TrainingEngine();
+        sprintEngine.Start(combat);
+        var slowEngine = new TrainingEngine();
+        slowEngine.Start(combat);
+
+        for (int i = 0; i < 20; i++)
+        {
+            sprintEngine.Update(0.02f, 0, 0, false, false, new MoveInputState(true, false, false, false, false, false, false, MoveSpeed: 8f, AutoSprint: true));
+            slowEngine.Update(0.02f, 0, 0, false, false, new MoveInputState(true, false, false, false, false, false, false, MoveSpeed: 8f, AutoSprint: false));
+        }
+        Assert.True(MathF.Abs(sprintEngine.PlayerPosition.Z) > MathF.Abs(slowEngine.PlayerPosition.Z) * 1.15f);
+
+        // 2. EasySlide = false refuses stationary slide and cancels active slide on key release
+        var manualEngine = new TrainingEngine();
+        manualEngine.Start(combat);
+        manualEngine.Update(0.02f, 0, 0, false, false, new MoveInputState(false, false, false, false, SlidePressed: true, SlideHeld: true, JumpPressed: false, EasySlide: false, ToggleSlide: false));
+        Assert.False(manualEngine.IsSliding);
+
+        // With forward motion, manual slide starts, then cancels after releasing SlideHeld (> 0.16s)
+        manualEngine.Update(0.02f, 0, 0, false, false, new MoveInputState(true, false, false, false, SlidePressed: true, SlideHeld: true, JumpPressed: false, EasySlide: false, ToggleSlide: false));
+        Assert.True(manualEngine.IsSliding);
+        for (int i = 0; i < 12; i++)
+            manualEngine.Update(0.02f, 0, 0, false, false, new MoveInputState(true, false, false, false, SlidePressed: false, SlideHeld: false, JumpPressed: false, EasySlide: false, ToggleSlide: false));
+        Assert.False(manualEngine.IsSliding);
+
+        // 3. EasySlide = true triggers stationary 1-tap lunge and stays sliding after release; ToggleSlide toggles off on second press
+        var toggleEngine = new TrainingEngine();
+        toggleEngine.Start(combat);
+        toggleEngine.Update(0.02f, 0, 0, false, false, new MoveInputState(false, false, false, false, SlidePressed: true, SlideHeld: false, JumpPressed: false, EasySlide: true, ToggleSlide: true));
+        Assert.True(toggleEngine.IsSliding);
+        toggleEngine.Update(0.02f, 0, 0, false, false, new MoveInputState(false, false, false, false, SlidePressed: true, SlideHeld: false, JumpPressed: false, EasySlide: true, ToggleSlide: true));
+        Assert.False(toggleEngine.IsSliding);
+    }
 }

@@ -4,6 +4,7 @@ using Android.Graphics;
 using Android.Opengl;
 using Android.Views;
 using Android.Widget;
+using ORBAIMobile.Configuration;
 using ORBAIMobile.Core;
 using ORBAIMobile.Engine;
 using ORBAIMobile.Overlay;
@@ -29,6 +30,7 @@ public sealed class TouchArenaView : FrameLayout
     private readonly Func<bool> _isIntegrityValid;
     private readonly Action<SessionMetrics, ScenarioConfig, AntiCheatReport, SessionPlayMode, Action<bool, EloMatchOutcome>> _onSessionCompleted;
     private readonly Action _onExitArena;
+    private readonly Func<List<SavedProfileRecord>>? _getSavedProfiles;
 
     private readonly GLSurfaceView _glView;
     private readonly ArenaGlRenderer _renderer;
@@ -58,7 +60,8 @@ public sealed class TouchArenaView : FrameLayout
         Action<UserSettings> saveSettings,
         Func<bool> isIntegrityValid,
         Action<SessionMetrics, ScenarioConfig, AntiCheatReport, SessionPlayMode, Action<bool, EloMatchOutcome>> onSessionCompleted,
-        Action onExitArena) : base(context)
+        Action onExitArena,
+        Func<List<SavedProfileRecord>>? getSavedProfiles = null) : base(context)
     {
         _engine = engine;
         _getSettings = getSettings;
@@ -66,6 +69,7 @@ public sealed class TouchArenaView : FrameLayout
         _isIntegrityValid = isIntegrityValid;
         _onSessionCompleted = onSessionCompleted;
         _onExitArena = onExitArena;
+        _getSavedProfiles = getSavedProfiles;
 
         _engine.SessionCompleted += HandleSessionFinished;
 
@@ -164,7 +168,9 @@ public sealed class TouchArenaView : FrameLayout
             mx, mf, slideP, slideH, jumpP,
             settings.Controls.MoveSpeed,
             settings.Controls.SlideBoostSpeed,
-            activeWeapon));
+            activeWeapon,
+            settings.Controls.EasySlide,
+            settings.Controls.AutoSprint));
 
         _hudView.PostInvalidate();
     }
@@ -202,12 +208,13 @@ public sealed class TouchArenaView : FrameLayout
     private void AccumulateLook(float dxPx, float dyPx)
     {
         var s = _getSettings();
-        float adsScale = _adsHeld ? Math.Clamp(s.Controls.AdsSensitivityMultiplier, 0.2f, 1.2f) : 1f;
+        float adsScale = _adsHeld ? Math.Clamp(s.Controls.AdsSensitivityMultiplier, 0.2f, 1.5f) : 1f;
         float radPerPx = (float)(s.Controls.TouchSensitivity * 0.0024) * adsScale;
+        float ySign = s.Controls.InvertY ? -1f : 1f;
         lock (_inputSync)
         {
-            _pendingYawDelta += dxPx * radPerPx;
-            _pendingPitchDelta -= dyPx * radPerPx;
+            _pendingYawDelta += dxPx * radPerPx * Math.Clamp(s.Controls.SensitivityX, 0.2f, 3.0f);
+            _pendingPitchDelta -= dyPx * radPerPx * Math.Clamp(s.Controls.SensitivityY, 0.2f, 3.0f) * ySign;
         }
     }
 
@@ -229,11 +236,19 @@ public sealed class TouchArenaView : FrameLayout
         }
     }
 
-    private void TriggerAds(bool toggle)
+    private void SetAdsInput(bool isDown, bool justPressed)
     {
+        bool toggleMode = _getSettings().Controls.AdsModeToggle;
         lock (_inputSync)
         {
-            if (toggle) _adsHeld = !_adsHeld;
+            if (toggleMode)
+            {
+                if (justPressed) _adsHeld = !_adsHeld;
+            }
+            else
+            {
+                _adsHeld = isDown;
+            }
         }
     }
 
@@ -313,7 +328,50 @@ public sealed class TouchArenaView : FrameLayout
             _engine.SetActiveMap(ArenaMapCatalog.ResolveForScenario(scenario, nextMapId).Id);
             ShowReadyCard();
         });
-        card.AddView(mapBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { TopMargin = Dp(4), BottomMargin = Dp(14) });
+        card.AddView(mapBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { TopMargin = Dp(4), BottomMargin = Dp(10) });
+
+        // Config Profile Switcher
+        var savedProfiles = _getSavedProfiles?.Invoke() ?? [];
+        card.AddView(MakeLabelText(ctx, "CONFIGURATION PROFILE", 11, "#818CF8"));
+        string activeCfgLabel = string.IsNullOrWhiteSpace(settings.ActiveConfigProfileName)
+            ? $"Manual Settings ({savedProfiles.Count} saved)"
+            : $"Profile: {settings.ActiveConfigProfileName}";
+        var cfgBtn = MakeCycleButton(ctx, activeCfgLabel, () =>
+        {
+            var profiles = _getSavedProfiles?.Invoke() ?? [];
+            if (profiles.Count == 0) return;
+            var cur = _getSettings();
+            int curIdx = profiles.FindIndex(p => string.Equals(p.Name, cur.ActiveConfigProfileName, StringComparison.OrdinalIgnoreCase));
+            var nextProf = profiles[(curIdx + 1) % profiles.Count];
+            var res = MobileConfigApplier.ApplyFromProfile(nextProf, cur);
+            _saveSettings(res.UpdatedSettings);
+            ShowReadyCard();
+        });
+        card.AddView(cfgBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { TopMargin = Dp(4), BottomMargin = Dp(8) });
+
+        if (scenario.IsMovementCombatMode)
+        {
+            var c = settings.Controls;
+            string slideLabel = c.EasySlide ? "Easy Slide (1-Tap)" : "Manual Slide (Hold)";
+            string adsLabel = c.AdsModeToggle ? "Toggle ADS" : "Hold ADS";
+            string handLabel = c.LeftHandedControls ? "Left-Handed HUD" : "Right-Handed HUD";
+            card.AddView(MakeSubText(ctx,
+                $"Adapted: {slideLabel} · Auto Sprint {(c.AutoSprint ? "On" : "Off")} · Move {c.MoveSpeed:F1} / Slide {c.SlideBoostSpeed:F1}\n" +
+                $"Sens {c.TouchSensitivity:F2} (X:{c.SensitivityX:F2} Y:{c.SensitivityY:F2}) · FOV {settings.Fov:F0}° · {adsLabel} · {handLabel}",
+                12, "#38BDF8"));
+
+            var slideModeChip = MakeChoiceChip(ctx,
+                c.EasySlide ? "Slide Mode: Easy (Tap to Lunge) — Tap to Switch" : "Slide Mode: Manual (Hold) — Tap to Switch",
+                c.EasySlide,
+                "#0284C7");
+            slideModeChip.Click += (_, _) =>
+            {
+                var cur = _getSettings();
+                _saveSettings(cur with { Controls = cur.Controls with { EasySlide = !cur.Controls.EasySlide } });
+                ShowReadyCard();
+            };
+            card.AddView(slideModeChip, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { BottomMargin = Dp(10) });
+        }
 
         // Start & Back Buttons
         var startBtn = MakePrimaryButton(ctx, settings.PlayMode == SessionPlayMode.Ranked ? "START RANKED DRILL" : "START NORMAL DRILL", "#6366F1");
@@ -398,7 +456,7 @@ public sealed class TouchArenaView : FrameLayout
         l.SetPadding(Dp(18), Dp(16), Dp(18), Dp(16));
         var bg = new Android.Graphics.Drawables.GradientDrawable();
         bg.SetColor(Android.Graphics.Color.Argb(240, 14, 20, 34).ToArgb());
-        bg.SetStroke(Dp(1), Android.Graphics.Color.Argb(200, 62, 78, 128).ToArgb());
+        bg.SetStroke(Dp(1), Android.Content.Res.ColorStateList.ValueOf(Android.Graphics.Color.Argb(200, 62, 78, 128)));
         bg.SetCornerRadius(Dp(12));
         l.Background = bg;
         return l;
@@ -406,7 +464,8 @@ public sealed class TouchArenaView : FrameLayout
 
     private Button MakePrimaryButton(Context ctx, string label, string hex)
     {
-        var b = new Button(ctx) { Text = label, AllCaps = false };
+        var b = new Button(ctx) { Text = label };
+        b.SetAllCaps(false);
         b.SetTextColor(Android.Graphics.Color.White);
         b.TextSize = 14f;
         var bg = new Android.Graphics.Drawables.GradientDrawable();
@@ -418,12 +477,13 @@ public sealed class TouchArenaView : FrameLayout
 
     private Button MakeChoiceChip(Context ctx, string label, bool selected, string accentHex)
     {
-        var b = new Button(ctx) { Text = label, AllCaps = false };
+        var b = new Button(ctx) { Text = label };
+        b.SetAllCaps(false);
         b.SetTextColor(selected ? Android.Graphics.Color.White : Android.Graphics.Color.Argb(210, 180, 195, 220));
         b.TextSize = 12f;
         var bg = new Android.Graphics.Drawables.GradientDrawable();
         bg.SetColor(selected ? ColorUtils.ParseArgb(accentHex, 205) : Android.Graphics.Color.Argb(255, 24, 33, 52).ToArgb());
-        bg.SetStroke(Dp(1), ColorUtils.ParseArgb(selected ? accentHex : "#334155"));
+        bg.SetStroke(Dp(1), Android.Content.Res.ColorStateList.ValueOf(new Android.Graphics.Color(ColorUtils.ParseArgb(selected ? accentHex : "#334155"))));
         bg.SetCornerRadius(Dp(8));
         b.Background = bg;
         return b;
@@ -431,13 +491,14 @@ public sealed class TouchArenaView : FrameLayout
 
     private Button MakeCycleButton(Context ctx, string label, Action onClick)
     {
-        var b = new Button(ctx) { Text = $"{label}  ▸", AllCaps = false, Gravity = GravityFlags.CenterVertical | GravityFlags.Left };
+        var b = new Button(ctx) { Text = $"{label}  ▸", Gravity = GravityFlags.CenterVertical | GravityFlags.Left };
+        b.SetAllCaps(false);
         b.SetPadding(Dp(12), Dp(8), Dp(12), Dp(8));
         b.SetTextColor(Android.Graphics.Color.Argb(255, 226, 232, 240));
         b.TextSize = 13f;
         var bg = new Android.Graphics.Drawables.GradientDrawable();
         bg.SetColor(Android.Graphics.Color.Argb(255, 24, 33, 52).ToArgb());
-        bg.SetStroke(Dp(1), Android.Graphics.Color.Argb(255, 51, 65, 85).ToArgb());
+        bg.SetStroke(Dp(1), Android.Content.Res.ColorStateList.ValueOf(Android.Graphics.Color.Argb(255, 51, 65, 85)));
         bg.SetCornerRadius(Dp(8));
         b.Background = bg;
         b.Click += (_, _) => onClick();
@@ -482,6 +543,7 @@ public sealed class TouchArenaView : FrameLayout
         private int _movePid = -1;
         private float _moveCenterX, _moveCenterY, _moveKnobX, _moveKnobY;
         private int _firePid = -1;
+        private int _adsPid = -1;
         private int _slidePid = -1;
 
         public CombatHudCanvasView(Context ctx, TouchArenaView owner) : base(ctx)
@@ -492,11 +554,24 @@ public sealed class TouchArenaView : FrameLayout
         }
 
         private float Dp(float d) => d * _density;
+        private bool IsLeftHanded => _owner._getSettings().Controls.LeftHandedControls;
 
-        private RectF FireRect => new(Width - Dp(96), Height - Dp(124), Width - Dp(20), Height - Dp(48));
-        private RectF AdsRect => new(Width - Dp(168), Height - Dp(100), Width - Dp(108), Height - Dp(40));
-        private RectF SlideRect => new(Width - Dp(96), Height - Dp(198), Width - Dp(26), Height - Dp(136));
-        private RectF JumpRect => new(Width - Dp(168), Height - Dp(174), Width - Dp(108), Height - Dp(114));
+        private RectF FireRect => IsLeftHanded
+            ? new(Dp(20), Height - Dp(124), Dp(96), Height - Dp(48))
+            : new(Width - Dp(96), Height - Dp(124), Width - Dp(20), Height - Dp(48));
+
+        private RectF AdsRect => IsLeftHanded
+            ? new(Dp(108), Height - Dp(100), Dp(168), Height - Dp(40))
+            : new(Width - Dp(168), Height - Dp(100), Width - Dp(108), Height - Dp(40));
+
+        private RectF SlideRect => IsLeftHanded
+            ? new(Dp(26), Height - Dp(198), Dp(96), Height - Dp(136))
+            : new(Width - Dp(96), Height - Dp(198), Width - Dp(26), Height - Dp(136));
+
+        private RectF JumpRect => IsLeftHanded
+            ? new(Dp(108), Height - Dp(174), Dp(168), Height - Dp(114))
+            : new(Width - Dp(168), Height - Dp(174), Width - Dp(108), Height - Dp(114));
+
         private RectF PauseRect => new(Width - Dp(156), Dp(14), Width - Dp(84), Dp(48));
         private RectF FinishRect => new(Width - Dp(76), Dp(14), Width - Dp(12), Dp(48));
 
@@ -518,13 +593,14 @@ public sealed class TouchArenaView : FrameLayout
                     if (PauseRect.Contains(x, y)) { _owner.PauseDrill(); return true; }
                     if (FinishRect.Contains(x, y)) { _owner._engine.FinishEarly(); return true; }
                     if (FireRect.Contains(x, y)) { _firePid = pid; _owner.TriggerFire(true, true); return true; }
-                    if (AdsRect.Contains(x, y)) { _owner.TriggerAds(true); return true; }
+                    if (AdsRect.Contains(x, y)) { _adsPid = pid; _owner.SetAdsInput(true, true); return true; }
 
                     bool isCombat = _owner._engine.ActiveConfig.IsMovementCombatMode;
                     if (isCombat && SlideRect.Contains(x, y)) { _slidePid = pid; _owner.TriggerSlide(true, true); return true; }
                     if (isCombat && JumpRect.Contains(x, y)) { _owner.TriggerJump(); return true; }
 
-                    if (isCombat && x < Width * 0.36f && _movePid == -1)
+                    bool inMoveZone = IsLeftHanded ? x > Width * 0.64f : x < Width * 0.36f;
+                    if (isCombat && inMoveZone && _movePid == -1)
                     {
                         _movePid = pid;
                         _moveCenterX = x; _moveCenterY = y;
@@ -575,6 +651,7 @@ public sealed class TouchArenaView : FrameLayout
                 {
                     if (pid == _lookPid) _lookPid = -1;
                     if (pid == _firePid) { _firePid = -1; _owner.TriggerFire(false, false); }
+                    if (pid == _adsPid) { _adsPid = -1; _owner.SetAdsInput(false, false); }
                     if (pid == _slidePid) { _slidePid = -1; _owner.TriggerSlide(false, false); }
                     if (pid == _movePid) { _movePid = -1; _owner.SetMoveStick(0f, 0f); }
                     return true;
@@ -582,7 +659,7 @@ public sealed class TouchArenaView : FrameLayout
 
                 case (int)MotionEventActions.Cancel:
                 {
-                    _lookPid = _movePid = _firePid = _slidePid = -1;
+                    _lookPid = _movePid = _firePid = _adsPid = _slidePid = -1;
                     _owner.ResetTransientInput();
                     return true;
                 }
@@ -686,20 +763,25 @@ public sealed class TouchArenaView : FrameLayout
                 DrawActionCircle(canvas, SlideRect, eng.IsSliding ? "SLIDE*" : "SLIDE", "#0284C7");
                 DrawActionCircle(canvas, JumpRect, "JUMP", "#475569");
 
-                // Player HP Bar (top-left)
+                // Player HP Bar + Adapted Mode Badge (top-left)
                 _paint.SetStyle(Paint.Style.Fill);
                 _paint.Color = Android.Graphics.Color.Argb(185, 13, 18, 30);
-                canvas.DrawRoundRect(Dp(14), Dp(14), Dp(154), Dp(44), Dp(8), Dp(8), _paint);
+                canvas.DrawRoundRect(Dp(14), Dp(14), Dp(178), Dp(52), Dp(8), Dp(8), _paint);
                 _paint.Color = Android.Graphics.Color.Rgb(34, 197, 94);
                 float hpFrac = Math.Clamp(eng.PlayerHealth / eng.MaxPlayerHealth, 0f, 1f);
-                canvas.DrawRoundRect(Dp(20), Dp(26), Dp(20) + Dp(128) * hpFrac, Dp(36), Dp(4), Dp(4), _paint);
+                canvas.DrawRoundRect(Dp(20), Dp(26), Dp(20) + Dp(150) * hpFrac, Dp(35), Dp(4), Dp(4), _paint);
                 _paint.Color = Android.Graphics.Color.White;
                 _paint.TextSize = Dp(10);
                 _paint.TextAlign = Paint.Align.Left;
                 canvas.DrawText($"HP {(int)eng.PlayerHealth}", Dp(20), Dp(23), _paint);
+                _paint.Color = Android.Graphics.Color.Rgb(125, 211, 252);
+                _paint.TextSize = Dp(9);
+                string adaptTag = $"{(settings.Controls.EasySlide ? "EASY SLIDE" : "MANUAL SLIDE")} · {(settings.Controls.AutoSprint ? "SPRINT" : "WALK")}";
+                canvas.DrawText(adaptTag, Dp(20), Dp(47), _paint);
 
-                // Virtual Left Joystick visual
-                float jx = _movePid != -1 ? _moveCenterX : Dp(84);
+                // Virtual Joystick visual (adapts to Right-Handed or Left-Handed controls)
+                float defaultJx = IsLeftHanded ? Width - Dp(84) : Dp(84);
+                float jx = _movePid != -1 ? _moveCenterX : defaultJx;
                 float jy = _movePid != -1 ? _moveCenterY : Height - Dp(96);
                 float kx = _movePid != -1 ? _moveKnobX : jx;
                 float ky = _movePid != -1 ? _moveKnobY : jy;
