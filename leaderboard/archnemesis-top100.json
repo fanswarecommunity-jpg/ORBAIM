@@ -3,8 +3,18 @@
   "tier": "Archnemesis",
   "minElo": 2500,
   "maxEntries": 100,
-  "updatedAtUtc": "2026-12-08T12:04:02Z",
+  "updatedAtUtc": "2026-12-08T14:08:35Z",
   "entries": [
+    {
+      "playerHandle": "Fansware",
+      "elo": 2826,
+      "peakElo": 2874,
+      "matchesPlayed": 53,
+      "avgAccuracy": 87.6,
+      "antiCheatBadge": "Verified",
+      "proofSignature": "6e047c22855ade00360aa3d6",
+      "updatedAtUtc": "2026-12-08T14:07:23.8138882Z"
+    },
     {
       "playerHandle": "ORBAIM_Player",
       "elo": 2540,
